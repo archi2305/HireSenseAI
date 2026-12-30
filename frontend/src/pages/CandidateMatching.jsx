@@ -1,9 +1,8 @@
 import React, { useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { Target, Loader2, ArrowRight } from "lucide-react"
-import axios from "axios"
 import toast from "react-hot-toast"
-import { API_BASE_URL } from "../services/api"
+import { rootApi } from "../services/api"
 import EmptyState from "../components/EmptyState"
 
 export default function CandidateMatching() {
@@ -22,7 +21,9 @@ export default function CandidateMatching() {
     try {
       const formData = new FormData()
       formData.append("job_description", jobDescription)
-      const res = await axios.post(`${API_BASE_URL}/candidates/match`, formData)
+      const res = await rootApi.post("/candidates/match", formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      })
       setResults(Array.isArray(res.data) ? res.data : [])
       toast.success("Candidates ranked by job fit.")
     } catch {

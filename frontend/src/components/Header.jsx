@@ -12,11 +12,10 @@ import {
   Command,
 } from "lucide-react"
 import { useNavigate, useLocation } from "react-router-dom"
-import axios from "axios"
 import NotificationDropdown from "./NotificationDropdown"
 import { useAuth } from "../context/AuthContext"
 import { useTheme } from "../context/ThemeContext"
-import { API_BASE_URL } from "../services/api"
+import api, { API_BASE_URL } from "../services/api"
 import { motion, AnimatePresence } from "framer-motion"
 
 const ROUTE_TITLES = {
@@ -96,9 +95,7 @@ function Header({ notifications = [], onDismissNotifications, onCommandPalette, 
     const fetchSuggestions = async () => {
       setSearchLoading(true)
       try {
-        const searchRes = await axios.get(
-          `${API_BASE_URL}/api/global-search?q=${encodeURIComponent(debouncedSearch)}`
-        )
+        const searchRes = await api.get("/global-search", { params: { q: debouncedSearch } })
         const next = []
         const seen = new Set()
         const pushSuggestion = (type, label, id) => {

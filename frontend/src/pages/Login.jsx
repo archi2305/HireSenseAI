@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react"
 import { useAuth } from "../context/AuthContext"
 import { Link, useNavigate, useSearchParams } from "react-router-dom"
-import { Loader2, Mail, Lock } from "lucide-react"
+import { Loader2, Mail, Lock, AlertCircle } from "lucide-react"
 import { toast } from "react-hot-toast"
 
 import AuthLayout from "../components/AuthLayout"
@@ -22,14 +22,20 @@ const GithubIcon = (props) => (
 )
 
 function Login() {
-  const { login } = useAuth()
+  const { login, user } = useAuth()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const oauthEnabled = (import.meta.env.VITE_ENABLE_OAUTH || "true").toLowerCase() !== "false"
 
   const [formData, setFormData] = useState({ email: "", password: "" })
   const [loading, setLoading] = useState(false)
+  const [slowHint, setSlowHint] = useState(false)
+  const [formError, setFormError] = useState("")
   const [errors, setErrors] = useState({})
+
+  useEffect(() => {
+    if (user) navigate("/dashboard", { replace: true })
+  }, [user, navigate])
 
   useEffect(() => {
     const error = searchParams.get("error")
@@ -46,13 +52,16 @@ function Login() {
       google_not_configured: "Google sign-in is not configured on the server.",
       github_not_configured: "GitHub sign-in is not configured on the server.",
     }
-    if (messages[error]) toast.error(messages[error])
+    if (messages[error]) {
+      setFormError(messages[error])
+      toast.error(messages[error])
+    }
   }, [searchParams])
 
   const validate = () => {
     const next = {}
-    if (!formData.email) next.email = "Email is required."
-    else if (!/\S+@\S+\.\S+/.test(formData.email)) next.email = "Enter a valid email address."
+    if (!formData.email.trim()) next.email = "Email is required."
+    else if (!/\S+@\S+\.\S+/.test(formData.email.trim())) next.email = "Enter a valid email address."
     if (!formData.password) next.password = "Password is required."
     return next
   }
@@ -62,24 +71,40 @@ function Login() {
     if (errors[e.target.name]) {
       setErrors((prev) => ({ ...prev, [e.target.name]: "" }))
     }
+    if (formError) setFormError("")
   }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    setFormError("")
     const next = validate()
     if (Object.keys(next).length > 0) {
       setErrors(next)
       return
     }
+
     setLoading(true)
-    const ok = await login(formData.email, formData.password)
+    setSlowHint(false)
+    const timer = setTimeout(() => setSlowHint(true), 4000)
+
+    const result = await login(formData.email, formData.password)
+
+    clearTimeout(timer)
+    setSlowHint(false)
     setLoading(false)
-    if (ok) navigate("/dashboard")
+
+    if (result?.ok) {
+      navigate("/dashboard", { replace: true })
+    } else {
+      setFormError(result?.error || "Sign-in failed. Please check your email and password.")
+    }
   }
 
   const handleSocialLogin = (provider) => {
     if (!oauthEnabled) {
-      toast("Social sign-in is currently disabled. Please use email and password.")
+      const msg = "Social sign-in is currently disabled. Please use email and password."
+      setFormError(msg)
+      toast(msg)
       return
     }
     window.location.href = `${AUTH_BASE_URL}/auth/${provider}/login`
@@ -120,7 +145,17 @@ function Login() {
         <div className="h-px flex-1 bg-theme-border" />
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-4">
+      {formError && (
+        <div
+          role="alert"
+          className="mb-4 flex items-start gap-2.5 rounded-lg border border-[var(--error-border)] bg-[var(--error-soft)] px-3.5 py-2.5 text-[13px] text-[var(--error)]"
+        >
+          <AlertCircle size={16} className="mt-0.5 shrink-0" />
+          <span>{formError}</span>
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         <InputField
           label="Email address"
           type="email"
@@ -175,6 +210,12 @@ function Login() {
             "Sign in"
           )}
         </button>
+
+        {slowHint && loading && (
+          <p className="text-center text-[12px] text-theme-textSecondary">
+            Waking up the backend server — this can take up to 30–60 seconds on a cold start.
+          </p>
+        )}
       </form>
 
       <p className="mt-6 text-center text-[13px] text-theme-textSecondary">

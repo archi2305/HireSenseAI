@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
-import { ArrowRight, FileText, Search, Upload, Trash2 } from "lucide-react"
+import { ArrowRight, FileText, Search, Upload, Trash2, ChevronLeft, ChevronRight } from "lucide-react"
 import toast from "react-hot-toast"
-import axios from "axios"
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts"
 import { useAnalysis } from "../context/AnalysisContext"
 import { useTheme } from "../context/ThemeContext"
-import { fetchAnalysesHistory } from "../services/analysisService"
-import { API_BASE_URL } from "../services/api"
+import { fetchAnalysesHistory, deleteAnalysis } from "../services/analysisService"
 import ConfirmModal from "../components/ConfirmModal"
 import EmptyState from "../components/EmptyState"
+
+const PAGE_SIZE = 10
 
 function scoreBadge(score) {
   if (score >= 80) return "badge-success"
@@ -34,7 +34,11 @@ function History() {
 
   const [analyses, setAnalyses] = useState([])
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState("")
   const [search, setSearch] = useState(initialQuery)
+  const [minScore, setMinScore] = useState("")
+  const [sortBy, setSortBy] = useState("date_desc")
+  const [page, setPage] = useState(1)
   const [compareA, setCompareA] = useState("")
   const [compareB, setCompareB] = useState("")
   const [deleteTarget, setDeleteTarget] = useState(null)
@@ -42,24 +46,37 @@ function History() {
 
   useEffect(() => {
     setSearch(initialQuery)
+    setPage(1)
   }, [initialQuery])
 
   useEffect(() => {
-    const fetchHistory = async () => {
+    let cancelled = false
+    const load = async () => {
+      setLoading(true)
+      setError("")
       try {
-        const records = await fetchAnalysesHistory()
-        const safe = Array.isArray(records) ? records : []
-        setAnalyses(safe)
-        setHistory(safe)
-      } catch (error) {
-        console.error("Failed to fetch history API", error)
-        toast.error("Unable to fetch analysis history.")
+        const params = { sort: sortBy }
+        if (minScore !== "") params.min_score = Number(minScore)
+        const records = await fetchAnalysesHistory(params)
+        if (!cancelled) {
+          setAnalyses(records)
+          setHistory(records)
+          setPage(1)
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message || "Unable to fetch analysis history.")
+          toast.error(err.message || "Unable to fetch analysis history.")
+        }
       } finally {
-        setLoading(false)
+        if (!cancelled) setLoading(false)
       }
     }
-    fetchHistory()
-  }, [setHistory])
+    load()
+    return () => {
+      cancelled = true
+    }
+  }, [setHistory, sortBy, minScore])
 
   const filteredAnalyses = useMemo(() => {
     if (!search.trim()) return analyses
@@ -71,13 +88,21 @@ function History() {
     )
   }, [analyses, search])
 
+  const totalPages = Math.max(1, Math.ceil(filteredAnalyses.length / PAGE_SIZE))
+  const safePage = Math.min(page, totalPages)
+  const paginatedAnalyses = useMemo(
+    () => filteredAnalyses.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [filteredAnalyses, safePage]
+  )
+
   const trendData = useMemo(
     () =>
-      [...analyses].reverse().map((item, idx) => ({
-        name: `#${idx + 1}`,
-        resume: item.resume_name,
-        score: Number(item.ats_score || 0),
-      })),
+      [...analyses]
+        .sort((a, b) => new Date(a.date || 0) - new Date(b.date || 0))
+        .map((item, idx) => ({
+          name: `#${idx + 1}`,
+          score: Number(item.ats_score || 0),
+        })),
     [analyses]
   )
 
@@ -93,14 +118,14 @@ function History() {
     if (!deleteTarget) return
     setDeleting(true)
     try {
-      await axios.delete(`${API_BASE_URL}/candidate/${deleteTarget.id}`)
+      await deleteAnalysis(deleteTarget.id)
       const next = analyses.filter((item) => item.id !== deleteTarget.id)
       setAnalyses(next)
       setHistory(next)
       setDeleteTarget(null)
       toast.success("Analysis removed.")
-    } catch {
-      toast.error("Failed to delete analysis.")
+    } catch (err) {
+      toast.error(err.message || "Failed to delete analysis.")
     } finally {
       setDeleting(false)
     }
@@ -108,25 +133,50 @@ function History() {
 
   return (
     <div className="mx-auto max-w-[1360px] space-y-6 p-4 sm:p-6 lg:p-8">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="page-eyebrow">History</p>
           <h2 className="page-title mt-1">Analysis History</h2>
           <p className="page-subtitle mt-1">
-            Review past ATS score reports, track progression, and compare revisions.
+            Review past estimated ATS reports, filter by score, sort results, and compare revisions.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative min-w-[230px]">
+          <div className="relative min-w-[200px]">
             <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-theme-textSecondary" />
             <input
               className="input pl-9"
               placeholder="Search resumes or roles..."
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value)
+                setPage(1)
+              }}
             />
           </div>
+          <select
+            className="input w-auto"
+            aria-label="Filter by minimum score"
+            value={minScore}
+            onChange={(e) => setMinScore(e.target.value)}
+          >
+            <option value="">All scores</option>
+            <option value="80">80%+ only</option>
+            <option value="60">60%+ only</option>
+          </select>
+          <select
+            className="input w-auto"
+            aria-label="Sort analyses"
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value)}
+          >
+            <option value="date_desc">Newest first</option>
+            <option value="date_asc">Oldest first</option>
+            <option value="score_desc">Highest score</option>
+            <option value="score_asc">Lowest score</option>
+            <option value="name_asc">Name (A–Z)</option>
+          </select>
           <button type="button" onClick={() => navigate("/analyzer")} className="btn btn-primary">
             <Upload size={15} />
             New Analysis
@@ -134,15 +184,20 @@ function History() {
         </div>
       </div>
 
-      {/* Score Trend + Compare */}
+      {error && (
+        <div role="alert" className="rounded-lg border border-[var(--error-border)] bg-[var(--error-soft)] px-4 py-3 text-[13px] text-[var(--error)]">
+          {error}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <div className="card p-5 lg:col-span-2">
-          <h3 className="text-[14px] font-semibold text-theme-text">ATS Score Trend</h3>
+          <h3 className="text-[14px] font-semibold text-theme-text">Estimated ATS Score Trend</h3>
           <p className="text-[12px] text-theme-textSecondary mb-4">Chronological progression across analyses</p>
           {trendData.length === 0 ? (
             <EmptyState
               title="Not enough data to plot"
-              description="Analyze resumes to visualize your ATS score trend."
+              description="Analyze resumes to visualize your score trend."
             />
           ) : (
             <div style={{ height: 220 }}>
@@ -158,7 +213,7 @@ function History() {
                       borderRadius: "8px",
                       fontSize: "12px",
                     }}
-                    formatter={(val) => [`${val}%`, "ATS Score"]}
+                    formatter={(val) => [`${val}%`, "Est. ATS Score"]}
                   />
                   <Line type="monotone" dataKey="score" stroke="#9575CD" strokeWidth={2.5} dot={{ r: 3, fill: "#9575CD" }} />
                 </LineChart>
@@ -169,9 +224,7 @@ function History() {
 
         <div className="card p-5 flex flex-col">
           <h3 className="text-[14px] font-semibold text-theme-text">Compare Revisions</h3>
-          <p className="text-[12px] text-theme-textSecondary mb-4">
-            Check score change between two analyses
-          </p>
+          <p className="text-[12px] text-theme-textSecondary mb-4">Check score change between two analyses</p>
           <div className="space-y-3">
             <div>
               <label className="label">Baseline resume</label>
@@ -220,40 +273,39 @@ function History() {
             </div>
           ) : (
             <p className="mt-4 text-[12px] text-theme-textSecondary">
-              Select two analyses above to compare their ATS scores.
+              Select two analyses above to compare their estimated ATS scores.
             </p>
           )}
         </div>
       </div>
 
-      {/* Table */}
       <div className="card overflow-hidden">
         <div className="flex items-center justify-between border-b border-theme-border px-5 py-4">
           <h3 className="text-[14px] font-semibold text-theme-text">
             All Analyses ({filteredAnalyses.length})
           </h3>
+          {totalPages > 1 && (
+            <span className="text-[12px] text-theme-textSecondary">
+              Page {safePage} of {totalPages}
+            </span>
+          )}
         </div>
 
         {loading ? (
-          <div className="p-5 space-y-3">
-            {[1, 2, 3, 4].map((i) => (
-              <div key={i} className="skeleton h-10 w-full" />
-            ))}
-          </div>
-        ) : filteredAnalyses.length === 0 ? (
+          <div className="p-5 space-y-3">{[1, 2, 3, 4].map((i) => <div key={i} className="skeleton h-10 w-full" />)}</div>
+        ) : paginatedAnalyses.length === 0 ? (
           <EmptyState
             icon={FileText}
-            title={search ? "No matching analyses" : "No analysis history yet"}
+            title={search || minScore ? "No matching analyses" : "No analysis history yet"}
             description={
-              search
-                ? `No records matched “${search}”.`
+              search || minScore
+                ? "Try clearing your search or score filter."
                 : "Upload your first resume to begin tracking analysis reports."
             }
             action={
-              !search && (
+              !search && !minScore && (
                 <button type="button" onClick={() => navigate("/analyzer")} className="btn btn-primary">
-                  <Upload size={14} />
-                  Upload Resume
+                  <Upload size={14} /> Upload Resume
                 </button>
               )
             }
@@ -265,13 +317,13 @@ function History() {
                 <tr>
                   <th>Resume</th>
                   <th>Target Role</th>
-                  <th>ATS Score</th>
+                  <th>Est. ATS</th>
                   <th>Date</th>
                   <th className="text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredAnalyses.map((item) => {
+                {paginatedAnalyses.map((item) => {
                   const score = Number(item.ats_score ?? 0)
                   return (
                     <tr key={item.id}>
@@ -284,12 +336,8 @@ function History() {
                         </div>
                       </td>
                       <td className="text-theme-textSecondary">{item.job_role || "General"}</td>
-                      <td>
-                        <span className={`badge tabular-nums ${scoreBadge(score)}`}>{score}%</span>
-                      </td>
-                      <td className="text-theme-textSecondary whitespace-nowrap">
-                        {formatDate(item.date || item.created_at)}
-                      </td>
+                      <td><span className={`badge tabular-nums ${scoreBadge(score)}`}>{score}%</span></td>
+                      <td className="text-theme-textSecondary whitespace-nowrap">{formatDate(item.date || item.created_at)}</td>
                       <td className="text-right">
                         <div className="inline-flex items-center gap-2">
                           <button
@@ -297,8 +345,7 @@ function History() {
                             onClick={() => navigate(`/results/${item.id}`)}
                             className="btn btn-secondary px-3 py-1.5 text-[12px]"
                           >
-                            Open
-                            <ArrowRight size={12} />
+                            Open <ArrowRight size={12} />
                           </button>
                           <button
                             type="button"
@@ -315,6 +362,27 @@ function History() {
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between border-t border-theme-border px-5 py-3">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="btn btn-secondary px-3 py-1.5 text-[12px]"
+            >
+              <ChevronLeft size={14} /> Previous
+            </button>
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="btn btn-secondary px-3 py-1.5 text-[12px]"
+            >
+              Next <ChevronRight size={14} />
+            </button>
           </div>
         )}
       </div>

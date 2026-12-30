@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import axios from "axios"
 import { Eye } from "lucide-react"
-import { API_BASE_URL } from "../services/api"
+import { rootApi } from "../services/api"
 
 function getScoreBadge(score) {
   if (score >= 80) return "badge-success"
@@ -19,7 +18,7 @@ function RecentAnalyses({ searchQuery = "" }) {
   useEffect(() => {
     const fetchAnalyses = async () => {
       try {
-        const res = await axios.get(`${API_BASE_URL}/analyses`)
+        const res = await rootApi.get("/analyses")
         setItems(Array.isArray(res.data) ? res.data : [])
       } catch (err) {
         console.error("Failed to load recent analyses", err)

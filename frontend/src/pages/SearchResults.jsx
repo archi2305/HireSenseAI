@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from "react"
 import { useLocation, useNavigate } from "react-router-dom"
-import axios from "axios"
 import { Search, ArrowRight, FileText, User } from "lucide-react"
 import EmptyState from "../components/EmptyState"
-import { API_BASE_URL } from "../services/api"
+import { rootApi } from "../services/api"
 
 const useQuery = () => new URLSearchParams(useLocation().search)
 
@@ -27,8 +26,8 @@ export default function SearchResults() {
       setLoading(true)
       try {
         const [candidateRes, analysesRes] = await Promise.all([
-          axios.get(`${API_BASE_URL}/candidates?search=${encodeURIComponent(q)}`),
-          axios.get(`${API_BASE_URL}/analyses`),
+          rootApi.get("/candidates", { params: { search: q } }),
+          rootApi.get("/analyses"),
         ])
         if (cancelled) return
         setCandidates(Array.isArray(candidateRes.data) ? candidateRes.data : [])

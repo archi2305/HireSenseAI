@@ -256,7 +256,7 @@ def calculate_ats_score(
         + (formatting_score * 0.10)
     )
 
-    final_score = max(40.0, min(90.0, final_score))
+    final_score = max(0.0, min(100.0, final_score))
 
     missing_critical = [
         skill for skill in profile["critical"] if strengths.get(skill, 0.0) < 0.4

@@ -1,7 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from "react"
-import axios from "axios"
 import toast from "react-hot-toast"
-import { API_BASE_URL } from "../services/api"
+import { rootApi } from "../services/api"
 import { useAuth } from "./AuthContext"
 
 const DashboardContext = createContext()
@@ -16,23 +15,25 @@ export function DashboardProvider({ children }) {
   const [skillFilter, setSkillFilter] = useState("")
   const [minScoreFilter, setMinScoreFilter] = useState("")
   const [roleFilter, setRoleFilter] = useState("")
-
   const [loading, setLoading] = useState(false)
 
   const fetchDashboardData = useCallback(async () => {
-    if (!user) return
+    if (!user) {
+      setCandidates([])
+      setAnalytics(null)
+      return
+    }
     setLoading(true)
     try {
-      const params = new URLSearchParams()
-      if (searchTerm || roleFilter) {
-        params.append("search", `${searchTerm} ${roleFilter}`.trim())
-      }
-      if (skillFilter) params.append("skills", skillFilter)
-      if (minScoreFilter) params.append("min_score", minScoreFilter)
+      const params = {}
+      const combinedSearch = `${searchTerm} ${roleFilter}`.trim()
+      if (combinedSearch) params.search = combinedSearch
+      if (skillFilter) params.skills = skillFilter
+      if (minScoreFilter) params.min_score = minScoreFilter
 
       const [candidatesRes, overviewRes] = await Promise.all([
-        axios.get(`${API_BASE_URL}/candidates?${params.toString()}`),
-        axios.get(`${API_BASE_URL}/analytics/overview`),
+        rootApi.get("/candidates", { params }),
+        rootApi.get("/analytics/overview"),
       ])
 
       setCandidates(Array.isArray(candidatesRes.data) ? candidatesRes.data : [])
@@ -55,11 +56,11 @@ export function DashboardProvider({ children }) {
 
   const removeCandidate = async (id) => {
     try {
-      await axios.delete(`${API_BASE_URL}/candidate/${id}`)
-      toast.success("Candidate removed.")
+      await rootApi.delete(`/candidate/${id}`)
+      toast.success("Resume removed.")
       fetchDashboardData()
-    } catch {
-      toast.error("Failed to delete candidate.")
+    } catch (err) {
+      toast.error(err?.userMessage || "Failed to delete resume.")
     }
   }
 

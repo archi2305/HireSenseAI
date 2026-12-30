@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react"
-import axios from "axios"
 import { useNavigate } from "react-router-dom"
 import { BarChart3, Upload } from "lucide-react"
 import AnalyticsCharts from "../components/AnalyticsCharts"
 import EmptyState from "../components/EmptyState"
-import { API_BASE_URL } from "../services/api"
+import { rootApi } from "../services/api"
 
 export default function Analytics() {
   const navigate = useNavigate()
@@ -20,10 +19,10 @@ export default function Analytics() {
       setLoading(true)
       try {
         const [overviewRes, skillsRes, scoresRes, trendRes] = await Promise.all([
-          axios.get(`${API_BASE_URL}/analytics/overview`),
-          axios.get(`${API_BASE_URL}/analytics/skills`),
-          axios.get(`${API_BASE_URL}/analytics/scores`),
-          axios.get(`${API_BASE_URL}/analytics/trend`),
+          rootApi.get("/analytics/overview"),
+          rootApi.get("/analytics/skills"),
+          rootApi.get("/analytics/scores"),
+          rootApi.get("/analytics/trend"),
         ])
         if (cancelled) return
         setOverview(overviewRes.data || {})

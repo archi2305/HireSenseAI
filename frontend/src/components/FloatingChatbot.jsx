@@ -2,14 +2,14 @@ import { useEffect, useRef, useState } from "react"
 import { MessageSquare, Send, X, Maximize2 } from "lucide-react"
 import { useLocation, useNavigate } from "react-router-dom"
 import { AnimatePresence, motion } from "framer-motion"
-import { API_BASE_URL } from "../services/api"
+import { rootApi, extractApiError } from "../services/api"
 import { useAnalysis } from "../context/AnalysisContext"
 
 const initialMessages = [
   {
     id: 1,
     role: "bot",
-    text: "Hello! Ask me about ATS scores, role-specific keywords, bullet point rewrites, or skill gaps.",
+    text: "Hello! Ask me about estimated ATS scores, role-specific keywords, bullet point templates, or skill gaps.",
   },
 ]
 
@@ -29,41 +29,33 @@ export default function FloatingChatbot() {
     }
   }, [messages, open])
 
-  // Hide floating widget on the dedicated assistant page
   if (location.pathname === "/assistant") return null
 
   const sendMessage = async () => {
     const content = input.trim()
     if (!content || loading) return
 
-    const userMsg = { id: Date.now(), role: "user", text: content }
-    setMessages((prev) => [...prev, userMsg])
+    setMessages((prev) => [...prev, { id: Date.now(), role: "user", text: content }])
     setInput("")
     setLoading(true)
 
     try {
       const history = messages.map((msg) => msg.text).filter(Boolean).slice(-8)
-      const response = await fetch(`${API_BASE_URL}/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: content,
-          history,
-          role: analysisInput?.role || analysisResult?.job_role,
-          resume_id: analysisResult?.id,
-        }),
+      const response = await rootApi.post("/chat", {
+        message: content,
+        history,
+        role: analysisInput?.role || analysisResult?.job_role,
+        resume_id: analysisResult?.id,
       })
-      if (!response.ok) throw new Error("Request failed")
-      const data = await response.json()
-      const reply = data?.reply || "I could not generate a response right now. Please try again."
+      const reply = response.data?.reply || "I could not generate a response right now. Please try again."
       setMessages((prev) => [...prev, { id: Date.now() + 1, role: "bot", text: reply }])
-    } catch {
+    } catch (error) {
       setMessages((prev) => [
         ...prev,
         {
           id: Date.now() + 1,
           role: "bot",
-          text: "Unable to reach the assistant right now. Ensure the backend server is running and try again.",
+          text: extractApiError(error, "Unable to reach the assistant right now."),
         },
       ])
     } finally {
@@ -103,12 +95,8 @@ export default function FloatingChatbot() {
                   <MessageSquare size={14} />
                 </div>
                 <div>
-                  <p className="text-[13px] font-semibold text-theme-text leading-tight">
-                    AI Career Assistant
-                  </p>
-                  <p className="text-[11px] text-theme-textSecondary leading-tight">
-                    Resume & ATS guidance
-                  </p>
+                  <p className="text-[13px] font-semibold text-theme-text leading-tight">AI Career Assistant</p>
+                  <p className="text-[11px] text-theme-textSecondary leading-tight">Resume & ATS guidance</p>
                 </div>
               </div>
               <div className="flex items-center gap-1">
@@ -135,15 +123,9 @@ export default function FloatingChatbot() {
               </div>
             </div>
 
-            <div
-              ref={listRef}
-              className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-theme-bg"
-            >
+            <div ref={listRef} className="flex-1 overflow-y-auto p-4 space-y-2.5 bg-theme-bg">
               {messages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
-                >
+                <div key={msg.id} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
                   <div
                     className={`max-w-[85%] rounded-lg px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap ${
                       msg.role === "user"
@@ -155,9 +137,7 @@ export default function FloatingChatbot() {
                   </div>
                 </div>
               ))}
-              {loading && (
-                <p className="text-[12px] text-theme-textSecondary">Thinking...</p>
-              )}
+              {loading && <p className="text-[12px] text-theme-textSecondary">Thinking...</p>}
             </div>
 
             <div className="flex items-center gap-2 border-t border-theme-border bg-theme-surface p-3">

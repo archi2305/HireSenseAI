@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { UploadCloud, ArrowRight, FileText, X } from "lucide-react"
+import { UploadCloud, ArrowRight, FileText, X, AlertCircle, Info } from "lucide-react"
 import toast from "react-hot-toast"
 import { useAnalysis } from "../context/AnalysisContext"
 import { analyzeResume } from "../services/analysisService"
@@ -27,6 +27,7 @@ export default function Analyzer() {
   const [loading, setLoading] = useState(false)
   const [loadingStep, setLoadingStep] = useState(0)
   const [dragActive, setDragActive] = useState(false)
+  const [formError, setFormError] = useState("")
   const [file, setFile] = useState(null)
   const { analysisInput, setAnalysisInput, recordAnalysis, setUploadedResume } = useAnalysis()
 
@@ -43,13 +44,24 @@ export default function Analyzer() {
 
   const pickFile = (candidate) => {
     if (!candidate) return
+    setFormError("")
     const name = candidate.name.toLowerCase()
     if (!name.endsWith(".pdf") && !name.endsWith(".docx")) {
-      toast.error("Please upload a PDF or DOCX file.")
+      const msg = "Invalid file type. Please upload a PDF or DOCX file."
+      setFormError(msg)
+      toast.error(msg)
+      return
+    }
+    if (candidate.size === 0) {
+      const msg = "The selected file is empty."
+      setFormError(msg)
+      toast.error(msg)
       return
     }
     if (candidate.size > 10 * 1024 * 1024) {
-      toast.error("File size must be under 10 MB.")
+      const msg = "File size must be under 10 MB."
+      setFormError(msg)
+      toast.error(msg)
       return
     }
     setFile(candidate)
@@ -58,22 +70,22 @@ export default function Analyzer() {
   const onDrop = (e) => {
     e.preventDefault()
     setDragActive(false)
-    const dropped = e.dataTransfer.files?.[0]
-    pickFile(dropped)
+    pickFile(e.dataTransfer.files?.[0])
   }
 
   const onSubmit = async (event) => {
     event.preventDefault()
+    setFormError("")
     if (!file) {
-      toast.error("Please upload a resume file.")
+      setFormError("Please upload a PDF or DOCX resume file.")
       return
     }
     if (!analysisInput.role.trim()) {
-      toast.error("Please select a target role.")
+      setFormError("Please select a target role.")
       return
     }
     if (analysisInput.jobDescription.trim() && analysisInput.jobDescription.trim().length < 30) {
-      toast.error("Job description should be at least 30 characters.")
+      setFormError("Job description should be at least 30 characters, or left blank.")
       return
     }
 
@@ -92,14 +104,16 @@ export default function Analyzer() {
       })
       recordAnalysis(data)
 
-      if (data?.isMock) {
-        toast("API unavailable. Showing fallback analysis.")
+      if (data?.warning) {
+        toast(data.warning, { duration: 6000 })
       } else {
         toast.success("Resume analysis complete.")
       }
       navigate(`/results/${data.id}`)
     } catch (error) {
-      toast.error(error.message || "Unable to analyze resume.")
+      const msg = error.message || "Unable to analyze resume."
+      setFormError(msg)
+      toast.error(msg)
     } finally {
       setLoading(false)
     }
@@ -111,12 +125,28 @@ export default function Analyzer() {
         <p className="page-eyebrow">Analyzer</p>
         <h2 className="page-title mt-1">Resume Analyzer</h2>
         <p className="page-subtitle mt-1">
-          Upload a PDF or DOCX resume, select the target role, and optionally paste a job description to evaluate ATS alignment.
+          Upload a PDF or DOCX resume, select the target role, and optionally paste a job description to estimate ATS compatibility.
         </p>
       </div>
 
-      <form onSubmit={onSubmit} className="card p-6 sm:p-7 space-y-6">
-        {/* Dropzone */}
+      <div className="flex items-start gap-2.5 rounded-lg border border-[var(--accent-border)] bg-theme-accentSoft px-4 py-3 text-[12px] text-theme-accentText">
+        <Info size={15} className="mt-0.5 shrink-0" />
+        <span>
+          The ATS score is an <strong>estimated compatibility score</strong> based on keyword, skill, experience, project, and formatting signals — not a guarantee of shortlisting or selection.
+        </span>
+      </div>
+
+      <form onSubmit={onSubmit} className="card p-6 sm:p-7 space-y-6" noValidate>
+        {formError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-lg border border-[var(--error-border)] bg-[var(--error-soft)] px-4 py-3 text-[13px] text-[var(--error)]"
+          >
+            <AlertCircle size={16} className="mt-0.5 shrink-0" />
+            <span>{formError}</span>
+          </div>
+        )}
+
         <div>
           <label className="label">Resume File (PDF or DOCX, max 10 MB)</label>
           {!file ? (
@@ -148,9 +178,7 @@ export default function Analyzer() {
               <p className="text-[14px] font-medium text-theme-text">
                 Drop your resume here, or <span className="text-theme-accentText underline">browse files</span>
               </p>
-              <p className="mt-1 text-[12px] text-theme-textSecondary">
-                Supports .pdf and .docx up to 10 MB
-              </p>
+              <p className="mt-1 text-[12px] text-theme-textSecondary">Supports .pdf and .docx up to 10 MB</p>
             </div>
           ) : (
             <div className="flex items-center justify-between gap-3 rounded-xl border border-theme-border bg-theme-bg px-4 py-3.5">
@@ -160,9 +188,7 @@ export default function Analyzer() {
                 </div>
                 <div className="min-w-0">
                   <p className="truncate text-[13px] font-medium text-theme-text">{file.name}</p>
-                  <p className="text-[12px] text-theme-textSecondary">
-                    {(file.size / 1024).toFixed(1)} KB
-                  </p>
+                  <p className="text-[12px] text-theme-textSecondary">{(file.size / 1024).toFixed(1)} KB</p>
                 </div>
               </div>
               <button
@@ -185,11 +211,8 @@ export default function Analyzer() {
           />
         </div>
 
-        {/* Target role */}
         <div>
-          <label htmlFor="target-role" className="label">
-            Target Role
-          </label>
+          <label htmlFor="target-role" className="label">Target Role</label>
           <select
             id="target-role"
             className="input"
@@ -198,14 +221,11 @@ export default function Analyzer() {
           >
             <option value="">Select a target role</option>
             {ROLES.map((role) => (
-              <option key={role} value={role}>
-                {role}
-              </option>
+              <option key={role} value={role}>{role}</option>
             ))}
           </select>
         </div>
 
-        {/* Job description */}
         <div>
           <label htmlFor="job-description" className="label">
             Job Description <span className="font-normal text-theme-textSecondary">(Optional)</span>
@@ -216,9 +236,7 @@ export default function Analyzer() {
             rows={7}
             placeholder="Paste the job description and key requirements for more precise skill matching..."
             value={analysisInput.jobDescription}
-            onChange={(e) =>
-              setAnalysisInput((prev) => ({ ...prev, jobDescription: e.target.value }))
-            }
+            onChange={(e) => setAnalysisInput((prev) => ({ ...prev, jobDescription: e.target.value }))}
           />
           <p className="mt-1.5 text-[12px] text-theme-textSecondary">
             Leave blank to score against standard role benchmarks.
@@ -226,19 +244,10 @@ export default function Analyzer() {
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-theme-border pt-5">
-          <button
-            type="button"
-            onClick={() => navigate("/dashboard")}
-            className="btn btn-secondary"
-            disabled={loading}
-          >
+          <button type="button" onClick={() => navigate("/dashboard")} className="btn btn-secondary" disabled={loading}>
             Cancel
           </button>
-          <button
-            type="submit"
-            disabled={loading || !file}
-            className="btn btn-primary"
-          >
+          <button type="submit" disabled={loading || !file} className="btn btn-primary">
             {loading ? "Analyzing..." : "Analyze Resume"}
             {!loading && <ArrowRight size={15} />}
           </button>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { Send, MessageSquare, RotateCcw } from "lucide-react"
-import { API_BASE_URL } from "../services/api"
+import { rootApi, extractApiError } from "../services/api"
 import { useAnalysis } from "../context/AnalysisContext"
 
 const QUICK_PROMPTS = [
@@ -15,9 +15,16 @@ const initialMessages = [
   {
     id: 1,
     role: "bot",
-    text: "Hello! I am your AI Career Assistant. Ask me about ATS readiness, missing skills, role keywords, bullet point rewrites, or cover letter structure.",
+    text: "Hello! I am your AI Career Assistant. Ask me about estimated ATS compatibility, missing skills, role keywords, bullet point templates, or cover letter structure.",
   },
 ]
+
+const SOURCE_LABELS = {
+  groq: "Groq LLM + RAG",
+  groq_rate_limited: "Rate limited",
+  rag_local: "Resume context (RAG)",
+  local: "Local assistant",
+}
 
 export default function Assistant() {
   const { analysisResult, analysisInput } = useAnalysis()
@@ -40,27 +47,30 @@ export default function Assistant() {
 
     try {
       const history = messages.map((m) => m.text).filter(Boolean).slice(-8)
-      const response = await fetch(`${API_BASE_URL}/chat`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message: content,
-          history,
-          role: analysisInput?.role || analysisResult?.job_role,
-          resume_id: analysisResult?.id,
-        }),
+      const response = await rootApi.post("/chat", {
+        message: content,
+        history,
+        role: analysisInput?.role || analysisResult?.job_role,
+        resume_id: analysisResult?.id,
       })
-      if (!response.ok) throw new Error("Request failed")
-      const data = await response.json()
-      const reply = data?.reply || "Please share more detail so I can give a focused recommendation."
-      setMessages((prev) => [...prev, { id: Date.now() + 1, role: "bot", text: reply }])
-    } catch {
+      const data = response.data || {}
       setMessages((prev) => [
         ...prev,
         {
           id: Date.now() + 1,
           role: "bot",
-          text: "Could not reach the assistant backend. Please make sure the server is running and try again.",
+          text: data.reply || "Please share more detail so I can give a focused recommendation.",
+          source: data.source,
+        },
+      ])
+    } catch (error) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: Date.now() + 1,
+          role: "bot",
+          text: extractApiError(error, "Could not reach the assistant right now. Please try again."),
+          isError: true,
         },
       ])
     } finally {
@@ -75,7 +85,7 @@ export default function Assistant() {
           <p className="page-eyebrow">Intelligence</p>
           <h2 className="page-title mt-1">AI Career Assistant</h2>
           <p className="page-subtitle mt-1">
-            Interactive guidance for resume positioning, keyword optimization, and interview prep.
+            Answers grounded strictly in your uploaded resume context without fabricating qualifications.
           </p>
         </div>
         <button
@@ -89,7 +99,6 @@ export default function Assistant() {
       </div>
 
       <div className="card flex min-h-0 flex-1 flex-col overflow-hidden">
-        {/* Suggested prompts */}
         <div className="flex flex-wrap items-center gap-2 border-b border-theme-border bg-theme-surfaceMuted px-4 py-3">
           {QUICK_PROMPTS.map((prompt) => (
             <button
@@ -104,7 +113,6 @@ export default function Assistant() {
           ))}
         </div>
 
-        {/* Message stream */}
         <div className="flex-1 overflow-y-auto bg-theme-bg p-4 sm:p-6 space-y-4">
           {messages.map((msg) => (
             <div
@@ -116,14 +124,23 @@ export default function Assistant() {
                   <MessageSquare size={15} />
                 </div>
               )}
-              <div
-                className={`max-w-[82%] rounded-xl px-4 py-2.5 text-[13px] leading-relaxed whitespace-pre-wrap ${
-                  msg.role === "user"
-                    ? "bg-theme-accent text-white"
-                    : "border border-theme-border bg-theme-surface text-theme-text"
-                }`}
-              >
-                {msg.text}
+              <div className="max-w-[82%] space-y-1">
+                <div
+                  className={`rounded-xl px-4 py-2.5 text-[13px] leading-relaxed whitespace-pre-wrap ${
+                    msg.role === "user"
+                      ? "bg-theme-accent text-white"
+                      : msg.isError
+                      ? "border border-[var(--error-border)] bg-[var(--error-soft)] text-[var(--error)]"
+                      : "border border-theme-border bg-theme-surface text-theme-text"
+                  }`}
+                >
+                  {msg.text}
+                </div>
+                {msg.source && SOURCE_LABELS[msg.source] && (
+                  <p className="px-1 text-[10px] font-medium text-theme-textMuted">
+                    {SOURCE_LABELS[msg.source]}
+                  </p>
+                )}
               </div>
             </div>
           ))}
@@ -132,13 +149,12 @@ export default function Assistant() {
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-theme-accentSoft text-theme-accentText">
                 <MessageSquare size={15} />
               </div>
-              Drafting response...
+              Searching your resume context and drafting response...
             </div>
           )}
           <div ref={bottomRef} />
         </div>
 
-        {/* Input */}
         <form
           onSubmit={(e) => {
             e.preventDefault()
@@ -148,15 +164,11 @@ export default function Assistant() {
         >
           <input
             className="input flex-1"
-            placeholder="Ask about ATS scores, keywords, skills, or bullet rewrites..."
+            placeholder="Ask about ATS estimates, keywords, skills, or bullet templates..."
             value={input}
             onChange={(e) => setInput(e.target.value)}
           />
-          <button
-            type="submit"
-            disabled={loading || !input.trim()}
-            className="btn btn-primary px-4 py-2.5"
-          >
+          <button type="submit" disabled={loading || !input.trim()} className="btn btn-primary px-4 py-2.5">
             <Send size={14} />
             Send
           </button>

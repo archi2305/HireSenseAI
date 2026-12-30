@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react"
-import axios from "axios"
 import { History as HistoryIcon, Trash2 } from "lucide-react"
 import toast from "react-hot-toast"
-import { API_BASE_URL } from "../services/api"
+import { rootApi } from "../services/api"
 import ConfirmModal from "./ConfirmModal"
 
 function getScoreBadge(score) {
@@ -20,7 +19,7 @@ function History({ searchQuery = "" }) {
   useEffect(() => {
     const fetchHistory = async () => {
       try {
-        const response = await axios.get(`${API_BASE_URL}/analyses`)
+        const response = await rootApi.get("/analyses")
         setAnalyses(Array.isArray(response.data) ? response.data : [])
       } catch (err) {
         console.error("Failed to load history", err)
@@ -40,7 +39,7 @@ function History({ searchQuery = "" }) {
   const confirmDelete = async () => {
     if (!deleteTarget) return
     try {
-      await axios.delete(`${API_BASE_URL}/candidate/${deleteTarget.id}`)
+      await rootApi.delete(`/candidate/${deleteTarget.id}`)
       setAnalyses((prev) => prev.filter((item) => item.id !== deleteTarget.id))
       toast.success("Analysis deleted.")
       setDeleteTarget(null)

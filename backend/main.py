@@ -1,24 +1,27 @@
-from datetime import datetime, timedelta, timezone
-from typing import List
+from datetime import datetime
 import logging
+import os
 import re
-
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
-
 import shutil
 import uuid
-import os
-from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
+from typing import List, Optional
 
 from dotenv import load_dotenv
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
+from sqlalchemy import or_, text
+from sqlalchemy.orm import Session
+from starlette.middleware.sessions import SessionMiddleware
 
 # Load environment variables explicitly from backend/.env
 BASE_DIR = os.path.dirname(__file__)
 DOTENV_PATH = os.path.join(BASE_DIR, ".env")
-load_dotenv(DOTENV_PATH, override=True)
+load_dotenv(DOTENV_PATH, override=False)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -26,43 +29,10 @@ logging.basicConfig(
 )
 logger = logging.getLogger("hiresense-backend")
 
-GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
-GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET")
-GITHUB_CLIENT_ID = os.getenv("GITHUB_CLIENT_ID")
-GITHUB_CLIENT_SECRET = os.getenv("GITHUB_CLIENT_SECRET")
-
-logger.info("Environment loaded from %s", DOTENV_PATH)
-logger.info("Google OAuth configured: %s", bool(GOOGLE_CLIENT_ID))
-logger.info("GitHub OAuth configured: %s", bool(GITHUB_CLIENT_ID))
-
-try:
-    from services.skill_matcher import (
-        calculate_ats_score,
-        calculate_job_description_match,
-        detect_best_role,
-        extract_resume_sections,
-        generate_interview_questions,
-    )
-    from services.suggestion_engine import (
-        generate_suggestions,
-        generate_smart_suggestions,
-        improve_bullet_line,
-    )
-    from services.resume_parser import extract_text_from_pdf, extract_text_from_file
-except ImportError:
-    from backend.services.skill_matcher import (
-        calculate_ats_score,
-        calculate_job_description_match,
-        detect_best_role,
-        extract_resume_sections,
-        generate_interview_questions,
-    )
-    from backend.services.suggestion_engine import (
-        generate_suggestions,
-        generate_smart_suggestions,
-        improve_bullet_line,
-    )
-    from backend.services.resume_parser import extract_text_from_pdf, extract_text_from_file
+SCORE_DISCLAIMER = (
+    "This ATS score is an estimated compatibility score based on keyword, skill, experience, "
+    "project, and formatting signals. It is not a guarantee of shortlisting or selection."
+)
 
 ROLE_JD_TEMPLATES = {
     "frontend developer": "Frontend Developer role requiring javascript, react, html, css, git, rest api.",
@@ -86,14 +56,53 @@ def _default_job_description(role: str) -> str:
         "docker, and solid software engineering fundamentals."
     )
 
+
+def _is_truthy(value: str | None) -> bool:
+    return (value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 try:
-    from database import engine
+    from services.rag_chat import call_groq_chat, retrieve_relevant_chunks
+    from services.resume_parser import extract_text_from_file, extract_text_from_pdf
+    from services.skill_matcher import (
+        calculate_ats_score,
+        calculate_job_description_match,
+        detect_best_role,
+        extract_resume_sections,
+        generate_interview_questions,
+    )
+    from services.suggestion_engine import (
+        generate_smart_suggestions,
+        generate_suggestions,
+        improve_bullet_line,
+    )
+    from database import SessionLocal, engine, get_db
     import models
+    from models import ResumeAnalysis
+    import schemas
     from routes import auth, oauth, password, profile, settings
+    from routes.auth import get_current_user, get_optional_user
 except ImportError:
-    from backend.database import engine
+    from backend.services.rag_chat import call_groq_chat, retrieve_relevant_chunks
+    from backend.services.resume_parser import extract_text_from_file, extract_text_from_pdf
+    from backend.services.skill_matcher import (
+        calculate_ats_score,
+        calculate_job_description_match,
+        detect_best_role,
+        extract_resume_sections,
+        generate_interview_questions,
+    )
+    from backend.services.suggestion_engine import (
+        generate_smart_suggestions,
+        generate_suggestions,
+        improve_bullet_line,
+    )
+    from backend.database import SessionLocal, engine, get_db
     import backend.models as models
+    from backend.models import ResumeAnalysis
+    import backend.schemas as schemas
     from backend.routes import auth, oauth, password, profile, settings
+    from backend.routes.auth import get_current_user, get_optional_user
 
 try:
     models.Base.metadata.create_all(bind=engine)
@@ -107,20 +116,6 @@ class DashboardStats(BaseModel):
     avg_score: float
     total_analyses: int
     system_status: str
-
-
-from typing import List, Optional
-
-class AnalysisResult(BaseModel):
-    id: int
-    resume_name: str
-    job_role: str
-    ats_score: int
-    matched_skills: List[str]
-    missing_skills: List[str]
-    suggestions: List[str]
-    created_at: datetime
-    file_path: Optional[str] = None
 
 
 class BulletImproveRequest(BaseModel):
@@ -142,7 +137,7 @@ class CoverLetterRequest(BaseModel):
     matched_skills: Optional[List[str]] = None
     highlights: Optional[List[str]] = None
     tone: Optional[str] = "formal"
-    paragraphs: Optional[int] = 5
+    paragraphs: Optional[int] = 4
 
 
 class RecalculateRequest(BaseModel):
@@ -157,30 +152,43 @@ class InterviewQuestionRequest(BaseModel):
     resume_text: Optional[str] = None
 
 
-from starlette.middleware.sessions import SessionMiddleware
+app = FastAPI(title="HireSense AI Backend", version="2.0.0")
 
-app = FastAPI(title="HireSense Backend")
+# Session middleware for OAuth flows
+SESSION_SECRET = os.environ.get("SESSION_SECRET", "dev-only-session-secret-change-in-production")
+app.add_middleware(SessionMiddleware, secret_key=SESSION_SECRET)
 
-# OAuth Requires Session Middleware
-app.add_middleware(
-    SessionMiddleware, 
-    secret_key=os.environ.get("SESSION_SECRET", "super-secret-default")
+# Strict CORS origin allowlist (avoid wildcard "*" combined with allow_credentials=True)
+_raw_origins = os.getenv("ALLOWED_ORIGINS", "")
+_frontend_url = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+DEFAULT_ORIGINS = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:4173",
+    "http://127.0.0.1:4173",
+    "https://hire-sense-app.vercel.app",
+]
+ALLOWED_ORIGINS = sorted(
+    {
+        *(origin.strip().rstrip("/") for origin in _raw_origins.split(",") if origin.strip()),
+        *([_frontend_url] if _frontend_url else []),
+        *DEFAULT_ORIGINS,
+    }
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_origin_regex=r"^https://hire-sense-app.*\.vercel\.app$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-def _is_truthy(value: str | None) -> bool:
-    return (value or "").strip().lower() in {"1", "true", "yes", "on"}
-
 DISABLE_OAUTH = _is_truthy(os.getenv("DISABLE_OAUTH", "true"))
 if DISABLE_OAUTH:
-    logger.warning("OAuth routes are temporarily disabled (DISABLE_OAUTH=true)")
+    logger.warning("OAuth routes are disabled (DISABLE_OAUTH=true)")
+
 
 def _safe_include_router(router, prefix: str, tags: list[str], name: str):
     try:
@@ -189,6 +197,7 @@ def _safe_include_router(router, prefix: str, tags: list[str], name: str):
     except Exception as exc:
         logger.exception("Failed to load router '%s': %s", name, exc)
 
+
 _safe_include_router(auth.router, prefix="/api/auth", tags=["auth"], name="auth")
 if not DISABLE_OAUTH:
     _safe_include_router(oauth.router, prefix="/auth", tags=["oauth"], name="oauth")
@@ -196,67 +205,68 @@ _safe_include_router(password.router, prefix="/api/auth", tags=["password"], nam
 _safe_include_router(profile.router, prefix="/api", tags=["profile"], name="profile")
 _safe_include_router(settings.router, prefix="/api/settings", tags=["settings"], name="settings")
 
+os.makedirs("uploads/avatars", exist_ok=True)
+UPLOAD_DIR = "uploads"
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+app.mount("/avatars", StaticFiles(directory="uploads/avatars"), name="avatars")
+
+
+def _get_owned_analysis(db: Session, analysis_id: int, current_user: models.User) -> ResumeAnalysis:
+    analysis = (
+        db.query(ResumeAnalysis)
+        .filter(ResumeAnalysis.id == analysis_id, ResumeAnalysis.user_id == current_user.id)
+        .first()
+    )
+    if not analysis:
+        raise HTTPException(status_code=404, detail="Analysis not found.")
+    return analysis
+
+
+def _user_analyses_query(db: Session, current_user: models.User):
+    return db.query(ResumeAnalysis).filter(ResumeAnalysis.user_id == current_user.id)
+
+
+@app.on_event("startup")
+def startup_diagnostics():
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        logger.info("Database connection check passed")
+    except Exception as exc:
+        logger.exception("Database connection check failed: %s", exc)
+    logger.info(
+        "Startup summary | DISABLE_OAUTH=%s | GROQ_CONFIGURED=%s | DATABASE_URL_SET=%s | ORIGINS=%d",
+        DISABLE_OAUTH,
+        bool(os.getenv("GROQ_API_KEY")),
+        bool(os.getenv("DATABASE_URL")),
+        len(ALLOWED_ORIGINS),
+    )
+
+
 @app.get("/health")
 def health_check():
-    return {"status": "OK"}
+    db_status = "connected"
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except Exception:
+        db_status = "error"
+    return {
+        "status": "OK" if db_status == "connected" else "DEGRADED",
+        "database": db_status,
+        "groq_configured": bool(os.getenv("GROQ_API_KEY")),
+        "oauth_enabled": not DISABLE_OAUTH,
+    }
 
 
 @app.get("/")
 def root():
     return {
-        "message": "HireSense backend is running",
+        "message": "HireSense AI backend is running",
         "health": "/health",
         "docs": "/docs",
     }
 
-@app.on_event("startup")
-def startup_diagnostics():
-    logger.info("Backend startup checks beginning")
-    try:
-        with engine.connect() as conn:
-            conn.exec_driver_sql("SELECT 1")
-        logger.info("Database connection test passed")
-    except Exception as exc:
-        logger.exception("Database connection test failed: %s", exc)
-    try:
-        logger.info(
-            "Startup summary | DISABLE_OAUTH=%s | FRONTEND_URL=%s | DATABASE_URL_SET=%s",
-            DISABLE_OAUTH,
-            os.getenv("FRONTEND_URL", ""),
-            bool(os.getenv("DATABASE_URL")),
-        )
-    except Exception as exc:
-        logger.exception("Unexpected startup logging failure: %s", exc)
-    try:
-        discovered_routes: list[str] = []
-        for route in app.routes:
-            path = getattr(route, "path", "")
-            methods = sorted(list(getattr(route, "methods", []) or []))
-            if path:
-                discovered_routes.append(f"{','.join(methods) or 'N/A'} {path}")
-        logger.info("Registered routes (%d):", len(discovered_routes))
-        for route_line in sorted(discovered_routes):
-            logger.info("  %s", route_line)
-    except Exception as exc:
-        logger.exception("Failed to log registered routes: %s", exc)
-
-os.makedirs("uploads/avatars", exist_ok=True)
-app.mount("/avatars", StaticFiles(directory="uploads/avatars"), name="avatars")
-
-from fastapi import Depends
-from sqlalchemy.orm import Session
-try:
-    from database import get_db, SessionLocal
-    from models import ResumeAnalysis, User
-except ImportError:
-    from backend.database import get_db, SessionLocal
-    from backend.models import ResumeAnalysis, User
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
-from sqlalchemy import or_
-
-UPLOAD_DIR = "uploads"
-os.makedirs(UPLOAD_DIR, exist_ok=True)
 
 @app.post("/analyze")
 @app.post("/analyze-resume")
@@ -269,82 +279,72 @@ async def upload_resume(
     role: str = Form(""),
     job_description: str = Form(""),
     job_role: str = Form(""),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
 ):
     uploaded_file = file or resume
-    selected_role = role or job_role
+    selected_role = (role or job_role or "").strip()
     effective_role = selected_role or "Not specified"
-    print(
-        f"[upload] analyze request received: filename={getattr(uploaded_file, 'filename', None)} "
-        f"role={effective_role}"
-    )
 
-    if uploaded_file is None:
+    if uploaded_file is None or not uploaded_file.filename:
         raise HTTPException(
             status_code=400,
-            detail={"code": "NO_FILE_SELECTED", "message": "No file selected."},
+            detail={"code": "NO_FILE_SELECTED", "message": "Please select a resume file to upload."},
         )
 
+    safe_filename = os.path.basename(uploaded_file.filename)
     allowed_extensions = {".pdf", ".docx"}
-    file_ext = os.path.splitext((uploaded_file.filename or "").lower())[1]
+    file_ext = os.path.splitext(safe_filename.lower())[1]
     if file_ext not in allowed_extensions:
         raise HTTPException(
             status_code=400,
             detail={
                 "code": "INVALID_FILE_FORMAT",
-                "message": "Invalid file format. Please upload PDF or DOCX.",
+                "message": "Invalid file format. Please upload a PDF or DOCX file.",
             },
         )
 
-    if not uploaded_file.filename:
-        raise HTTPException(
-            status_code=400,
-            detail={"code": "NO_FILE_SELECTED", "message": "No file selected."},
-        )
-
-    file_ext = os.path.splitext(uploaded_file.filename)[1]
     unique_filename = f"{uuid.uuid4().hex}{file_ext}"
     file_path = os.path.join(UPLOAD_DIR, unique_filename)
-    
-    with open(file_path, "wb") as buffer:
-        shutil.copyfileobj(uploaded_file.file, buffer)
 
-    max_size_bytes = 10 * 1024 * 1024
-    file_size = os.path.getsize(file_path)
-    print(
-        f"[upload] file debug: exists={os.path.exists(file_path)} "
-        f"name={uploaded_file.filename} size={file_size}"
-    )
-    if os.path.getsize(file_path) > max_size_bytes:
-        if os.path.exists(file_path):
-            os.remove(file_path)
-        raise HTTPException(
-            status_code=400,
-            detail={"code": "FILE_TOO_LARGE", "message": "File exceeds 10MB limit."},
-        )
-        
     try:
-        resume_text = extract_text_from_file(file_path, uploaded_file.filename)
+        with open(file_path, "wb") as buffer:
+            shutil.copyfileobj(uploaded_file.file, buffer)
+
+        file_size = os.path.getsize(file_path)
+        if file_size == 0:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "EMPTY_FILE", "message": "The uploaded file is empty."},
+            )
+        max_size_bytes = 10 * 1024 * 1024
+        if file_size > max_size_bytes:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "FILE_TOO_LARGE", "message": "File exceeds the 10 MB limit."},
+            )
+
+        resume_text = extract_text_from_file(file_path, safe_filename)
         parsing_warning = None
         if not resume_text.strip():
-            # Some valid PDFs (image/scanned/exported variants) may not yield text extraction.
-            # Continue analysis with empty text instead of failing upload.
             parsing_warning = (
-                "Resume text could not be extracted fully. Results may be less accurate."
+                "No selectable text was found in this document (it may be scanned or image-based). "
+                "Estimated compatibility results may be limited."
             )
+
         if not selected_role:
             detected_role = detect_best_role(resume_text)
             if detected_role:
                 effective_role = detected_role
 
-        jd = job_description or _default_job_description(effective_role)
+        jd = (job_description or "").strip() or _default_job_description(effective_role)
         parsed_sections = extract_resume_sections(resume_text)
         jd_match = calculate_job_description_match(
             resume_text,
             jd,
             selected_role=effective_role if effective_role != "Not specified" else None,
         )
-        
+
         ats_score, matched_skills, missing_skills, score_breakdown = calculate_ats_score(
             resume_text,
             jd,
@@ -359,14 +359,15 @@ async def upload_resume(
         suggestions_text = "\n".join(f"- {item}" for item in suggestions)
 
         db_analysis = ResumeAnalysis(
-            resume_name=uploaded_file.filename or "uploaded_resume",
+            user_id=current_user.id,
+            resume_name=safe_filename,
             job_role=effective_role,
             ats_score=ats_score,
             matched_skills=matched_skills,
             missing_skills=missing_skills,
             suggestions=suggestions_text,
             file_path=file_path,
-            created_at=datetime.utcnow()
+            created_at=datetime.utcnow(),
         )
         db.add(db_analysis)
         db.commit()
@@ -375,7 +376,10 @@ async def upload_resume(
         return {
             "message": "success",
             "id": db_analysis.id,
+            "resume_name": db_analysis.resume_name,
+            "job_role": db_analysis.job_role,
             "ats_score": db_analysis.ats_score,
+            "score_disclaimer": SCORE_DISCLAIMER,
             "matched_skills": db_analysis.matched_skills,
             "missing_skills": db_analysis.missing_skills,
             "suggestions": suggestions,
@@ -387,18 +391,19 @@ async def upload_resume(
             "created_at": db_analysis.created_at,
             "warning": parsing_warning,
         }
-
     except HTTPException:
+        db.rollback()
         if os.path.exists(file_path):
             os.remove(file_path)
         raise
-    except Exception as e:
-        print(f"[upload] analyze failed: {e}")
+    except Exception as exc:
+        db.rollback()
+        logger.exception("Analyze failed for user %s: %s", current_user.id, exc)
         if os.path.exists(file_path):
             os.remove(file_path)
         raise HTTPException(
             status_code=500,
-            detail={"code": "SERVER_ERROR", "message": "Server not responding."},
+            detail={"code": "SERVER_ERROR", "message": "Unable to analyze resume right now."},
         )
 
 
@@ -407,19 +412,23 @@ async def bulk_upload(
     resumes: List[UploadFile] = File(...),
     job_description: str = Form(""),
     job_role: str = Form(""),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
 ):
     results = []
-    
     for resume in resumes:
-        file_ext = os.path.splitext(resume.filename)[1]
+        safe_name = os.path.basename(resume.filename or "uploaded_resume")
+        file_ext = os.path.splitext(safe_name.lower())[1]
+        if file_ext not in {".pdf", ".docx"}:
+            results.append({"filename": safe_name, "status": "error", "message": "Unsupported file format."})
+            continue
+
         unique_filename = f"{uuid.uuid4().hex}{file_ext}"
         file_path = os.path.join(UPLOAD_DIR, unique_filename)
-        with open(file_path, "wb") as buffer:
-            shutil.copyfileobj(resume.file, buffer)
-            
         try:
-            resume_text = extract_text_from_pdf(file_path)
+            with open(file_path, "wb") as buffer:
+                shutil.copyfileobj(resume.file, buffer)
+            resume_text = extract_text_from_file(file_path, safe_name)
             effective_role = job_role or detect_best_role(resume_text) or "Not specified"
             effective_jd = job_description or _default_job_description(effective_role)
             ats_score, matched_skills, missing_skills, score_breakdown = calculate_ats_score(
@@ -430,72 +439,113 @@ async def bulk_upload(
             suggestions = generate_suggestions(
                 missing_skills, role=effective_role, score_breakdown=score_breakdown
             )
-            suggestions_text = "\n".join(f"- {item}" for item in suggestions)
-            
             db_analysis = ResumeAnalysis(
-                resume_name=resume.filename or "uploaded_resume",
+                user_id=current_user.id,
+                resume_name=safe_name,
                 job_role=effective_role,
                 ats_score=ats_score,
                 matched_skills=matched_skills,
                 missing_skills=missing_skills,
-                suggestions=suggestions_text,
+                suggestions="\n".join(f"- {item}" for item in suggestions),
                 file_path=file_path,
-                created_at=datetime.utcnow()
+                created_at=datetime.utcnow(),
             )
             db.add(db_analysis)
             db.commit()
             db.refresh(db_analysis)
-            
             results.append(
                 {
-                    "filename": resume.filename,
+                    "filename": safe_name,
                     "status": "success",
                     "id": db_analysis.id,
                     "score_breakdown": score_breakdown,
                 }
             )
-        except Exception as e:
-            if os.path.exists(file_path): os.remove(file_path)
-            results.append({"filename": resume.filename, "status": "error", "message": str(e)})
-            
+        except Exception as exc:
+            db.rollback()
+            if os.path.exists(file_path):
+                os.remove(file_path)
+            results.append({"filename": safe_name, "status": "error", "message": str(exc)})
+
     return {"processed": len(results), "results": results}
 
 
 @app.post("/api/improve-bullet")
-def improve_bullet(payload: BulletImproveRequest):
+def improve_bullet(
+    payload: BulletImproveRequest,
+    current_user: models.User = Depends(get_current_user),
+):
     improved = improve_bullet_line(payload.bullet, payload.context or "")
     return {
         "original": payload.bullet,
         "improved": improved,
         "tips": [
-            "Add measurable results",
-            "Use action verbs",
-            "Mention tools and scope",
+            "Replace bracketed placeholders with your own verified metrics",
+            "Start with a clear action verb",
+            "Only include tools and skills you genuinely used",
         ],
     }
 
 
 @app.post("/chat")
-def chat_assistant(payload: ChatRequest):
+def chat_assistant(
+    payload: ChatRequest,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
     message = (payload.message or "").strip()
     lower = message.lower()
-    history = [h.strip().lower() for h in (payload.history or []) if (h or "").strip()]
-    role_context = payload.role or ""
-    analysis = None
-    if payload.resume_id:
-        db = SessionLocal()
-        try:
-            analysis = db.query(ResumeAnalysis).filter(ResumeAnalysis.id == payload.resume_id).first()
-            if analysis and not role_context:
-                role_context = analysis.job_role or ""
-        except Exception:
-            analysis = None
-        finally:
-            db.close()
+    history = [h.strip() for h in (payload.history or []) if (h or "").strip()]
+    role_context = (payload.role or "").strip()
 
     if not lower:
-        return {"reply": "Do you want help with keywords, ATS score, improvement steps, bullet rewrites, or cover letter drafting?"}
+        return {
+            "reply": "Ask me about ATS score estimates, role keywords, skill gaps, bullet point improvements, or cover letter structure.",
+            "source": "local",
+            "rag_chunks_used": 0,
+        }
 
+    # Strictly scope resume retrieval to the authenticated user's own analyses.
+    analysis = None
+    if payload.resume_id:
+        analysis = (
+            _user_analyses_query(db, current_user)
+            .filter(ResumeAnalysis.id == payload.resume_id)
+            .first()
+        )
+    if not analysis:
+        analysis = _user_analyses_query(db, current_user).order_by(ResumeAnalysis.created_at.desc()).first()
+
+    resume_text = ""
+    matched_skills: List[str] = []
+    missing_skills: List[str] = []
+    if analysis:
+        if not role_context:
+            role_context = analysis.job_role or ""
+        matched_skills = list(analysis.matched_skills or [])
+        missing_skills = list(analysis.missing_skills or [])
+        if analysis.file_path and os.path.exists(analysis.file_path):
+            resume_text = extract_text_from_file(analysis.file_path, analysis.resume_name or "")
+
+    retrieved_chunks = retrieve_relevant_chunks(message, resume_text, top_k=3) if resume_text else []
+
+    # Use Groq LLM when GROQ_API_KEY is configured.
+    groq_result = call_groq_chat(
+        message=message,
+        retrieved_chunks=retrieved_chunks,
+        role_context=role_context,
+        matched_skills=matched_skills,
+        missing_skills=missing_skills,
+        history=history,
+    )
+    if groq_result:
+        return {
+            **groq_result,
+            "resume_id": analysis.id if analysis else None,
+            "rag_chunks_used": len(retrieved_chunks),
+        }
+
+    # Deterministic, resume-grounded local fallback (never fabricates qualifications).
     roles = {
         "backend": "Backend Developer",
         "frontend": "Frontend Developer",
@@ -506,196 +556,159 @@ def chat_assistant(payload: ChatRequest):
         "machine learning": "Machine Learning Engineer",
         "devops": "DevOps Engineer",
         "ui/ux": "UI/UX Designer",
-        "ui ux": "UI/UX Designer",
         "cloud": "Cloud Engineer",
     }
-
     role_keywords = {
-        "Backend Developer": {
-            "Languages": ["Python", "Java", "Node.js", "Go"],
-            "Frameworks": ["FastAPI", "Django", "Spring Boot", "Express"],
-            "Databases": ["PostgreSQL", "MySQL", "MongoDB", "Redis"],
-            "Tools": ["Docker", "Git", "AWS", "CI/CD"],
-            "Concepts": ["REST API", "Microservices", "System Design", "Authentication"],
-        },
-        "Frontend Developer": {
-            "Languages": ["JavaScript", "TypeScript", "HTML", "CSS"],
-            "Frameworks": ["React", "Next.js", "Vue", "Redux"],
-            "Tools": ["Vite", "Tailwind CSS", "Jest", "Storybook"],
-            "Concepts": ["Responsive Design", "Accessibility", "Performance", "State Management"],
-        },
-        "Data Analyst": {
-            "Languages": ["SQL", "Python", "R"],
-            "Tools": ["Power BI", "Tableau", "Excel", "Looker"],
-            "Concepts": ["Data Cleaning", "A/B Testing", "Dashboarding", "Business Storytelling"],
-        },
+        "Backend Developer": "Python, FastAPI/Django, SQL, PostgreSQL, REST API, Docker, Git, Redis, Testing",
+        "Frontend Developer": "JavaScript, TypeScript, React, HTML, CSS, Tailwind CSS, Accessibility, Responsive Design, Testing",
+        "Full Stack Developer": "JavaScript, TypeScript, React, Node.js/Python, SQL, REST API, Docker, Git, System Design",
+        "Data Analyst": "SQL, Python, Excel, Power BI/Tableau, Data Visualization, Statistics, A/B Testing",
+        "Machine Learning Engineer": "Python, Machine Learning, scikit-learn/PyTorch, Feature Engineering, SQL, Docker, Model Evaluation",
     }
+    detected = next((v for k, v in roles.items() if k in lower), None) or role_context
 
-    def detect_role(text: str) -> Optional[str]:
-        for key, value in roles.items():
-            if key in text:
-                return value
-        return None
-
-    def pick_variant(options: List[str], seed: str) -> str:
-        if not options:
-            return ""
-        index = abs(hash(seed)) % len(options)
-        return options[index]
-
-    def avoid_repeat(reply: str, fallback_options: List[str]) -> str:
-        if reply.lower() not in history:
-            return reply
-        return pick_variant(fallback_options, f"{message}|{len(history)}")
-
-    greeting_tokens = {"hi", "hello", "hey", "hii", "yo"}
-    if lower in greeting_tokens:
-        reply = "Hi! I can help with your resume analysis. What do you want to work on right now?"
-        return {"reply": avoid_repeat(reply, ["Hello! Tell me what you need: ATS score clarity, keywords, bullet rewrite, or improvements."])}
-
-    if "what does this app do" in lower or "what this app do" in lower or "what can this app do" in lower:
-        reply = (
-            "This app analyzes your resume, calculates an ATS score, detects matched and missing skills, "
-            "shows role-based improvement suggestions, and can generate a tailored cover letter."
+    if lower in {"hi", "hello", "hey", "hii"}:
+        if analysis:
+            reply = f"Hello! I have your latest resume ({analysis.resume_name}, estimated ATS score {int(analysis.ats_score or 0)}%). How can I help?"
+        else:
+            reply = "Hello! Upload a resume in the Analyzer to get personalized advice, or ask me about ATS compatibility and keywords."
+    elif "keyword" in lower:
+        target = detected or "Software Engineer"
+        kw = role_keywords.get(target, "core role skills, API design, Git, testing, and measurable project outcomes")
+        reply = f"Common keywords for {target}:\n{kw}\n\nOnly add keywords that reflect your genuine experience."
+    elif "ats" in lower or "score" in lower:
+        score_note = (
+            f"Your latest resume ({analysis.resume_name}) has an estimated compatibility score of {int(analysis.ats_score or 0)}%."
+            if analysis
+            else "No resume is uploaded yet."
         )
-        return {"reply": avoid_repeat(reply, ["It parses your resume, scores ATS readiness, highlights gaps, and helps you improve bullets and cover letters."])}
-
-    if "keyword" in lower or "keywords" in lower:
-        role = detect_role(lower)
-        if not role:
-            return {"reply": "Which role should I optimize keywords for? Backend, Frontend, Full Stack, Mobile, Data Analyst, ML, DevOps, UI/UX, or Cloud?"}
-        dataset = role_keywords.get(role)
-        if not dataset:
-            return {"reply": f"{role} keywords:\n- Core Skills: API design, Git, testing, cloud deployment\n- Impact Terms: optimized, delivered, reduced latency, improved reliability"}
-        blocks = [f"{role} Keywords:"]
-        for section, items in dataset.items():
-            blocks.append(f"- {section}: {', '.join(items)}")
-        reply = "\n".join(blocks)
-        return {"reply": avoid_repeat(reply, ["Use 8-12 role-matching keywords naturally in summary, skills, and 2 project bullets."])}
-
-    if "ats" in lower or ("score" in lower and "resume" in lower):
         reply = (
-            "A safe ATS target is 70–80%.\n"
-            "- Below 60%: high rejection risk\n"
-            "- 70–80%: competitive shortlist range\n"
-            "- 85%+: strong profile for screening"
+            f"{score_note}\n"
+            "Note: ATS scores are estimated compatibility scores — not a guarantee of shortlisting or selection.\n"
+            "General guide: 80%+ is strong alignment, 60–79% is moderate, below 60% indicates notable keyword or section gaps."
         )
-        return {"reply": avoid_repeat(reply, ["Aim for 75%+ by improving missing critical skills, quantified bullets, and JD keyword alignment."])}
-
-    if "improve" in lower or "better" in lower:
-        role = detect_role(lower)
-        if not role and role_context:
-            role = role_context
-        role_hint = f" for {role}" if role else ""
+    elif "skill" in lower or "gap" in lower or "missing" in lower:
+        if analysis and missing_skills:
+            reply = (
+                f"For {analysis.resume_name} ({analysis.job_role}), the top missing skills against the role benchmark are: "
+                f"{', '.join(missing_skills[:8])}.\n"
+                f"Matched skills detected: {', '.join(matched_skills[:10]) or 'none yet'}.\n"
+                "Only add skills you have actually used in projects or coursework."
+            )
+        elif analysis:
+            reply = f"No critical skill gaps were flagged for {analysis.resume_name}. Detected skills: {', '.join(matched_skills[:10]) or 'none'}."
+        else:
+            reply = "Upload a resume first so I can compare your actual skills against your target role."
+    elif "bullet" in lower or "improve" in lower:
         reply = (
-            f"Action plan{role_hint}:\n"
-            "1) Add 2–3 measurable achievements (%, $, time saved)\n"
-            "2) Add one role-specific project with stack + impact\n"
-            "3) Rewrite bullets using action verb + scope + result\n"
-            "4) Add missing critical tools directly from the JD"
+            "Structure bullets honestly as: Action Verb + What You Built + Tools Used + [Verified Outcome].\n"
+            "Example template: 'Built [feature/service] with [actual stack], improving [metric] by [X%].'\n"
+            "Avoid inventing metrics or claiming tools you have not used."
         )
-        return {"reply": avoid_repeat(reply, ["Share one bullet, and I will rewrite it into a high-impact ATS-friendly version."])}
-
-    if "skill" in lower or "skills" in lower:
-        if analysis and analysis.missing_skills:
-            targeted = ", ".join((analysis.missing_skills or [])[:6])
-            return {"reply": f"Based on your latest resume, prioritize these missing skills: {targeted}. Add each one to a project bullet with measurable impact."}
+    elif "summary" in lower:
         reply = (
-            "Prioritize skills in this order:\n"
-            "- Must-have: role-critical stack (top 6 from JD)\n"
-            "- Job-relevant tools: deployment/testing/analytics tools\n"
-            "- Proof layer: add each skill inside a project bullet with outcome"
+            "Keep your summary to 2–3 concise lines: your focus area, verified core skills, and one factual highlight.\n"
+            + (f"Skills verified in your resume: {', '.join(matched_skills[:6])}." if matched_skills else "")
         )
-        return {"reply": avoid_repeat(reply, ["Send your target role and I will give a precise missing-skills checklist."])}
+    elif "cover letter" in lower:
+        reply = "Open the Cover Letter Generator to create an editable draft grounded strictly in your resume's matched skills and the job description."
+    else:
+        if retrieved_chunks:
+            reply = (
+                f"Based on your resume ({analysis.resume_name}), here is the most relevant excerpt I retrieved:\n\n"
+                f"“{retrieved_chunks[0][:280]}...”\n\n"
+                "Ask me specifically about missing skills, keywords, ATS estimate clarity, or bullet rewrites for deeper guidance."
+            )
+        else:
+            reply = "I can help with ATS compatibility estimates, role keywords, missing skill gaps, bullet point templates, and cover letter drafting."
 
-    if "bullet" in lower:
-        reply = "Use this formula: Action Verb + What You Built + Tech Stack + Measurable Result. Example: 'Developed a FastAPI service with PostgreSQL that reduced response time by 35%.'"
-        return {"reply": avoid_repeat(reply, ["Paste a weak bullet and I’ll provide 3 stronger rewrites with different tones."])}
-
-    if "cover letter" in lower:
-        reply = "The cover letter feature uses your resume + target role + optional job description to generate a professional, ATS-friendly draft you can copy or download."
-        return {"reply": avoid_repeat(reply, ["If you share role + JD, I can draft a ready-to-send cover letter now."])}
-
-    if "summary" in lower:
-        reply = "Write a 2–3 line summary: years of experience, core stack, and one quantified outcome. Example: 'Backend engineer with 4 years of Python/FastAPI experience, improved API latency by 38% and scaled services to 1M+ requests/day.'"
-        return {"reply": avoid_repeat(reply, ["Want a summary rewrite? Paste your current summary."])}
-
-    return {"reply": "Do you want help with keywords, ATS score, improvement steps, bullet rewrites, or cover letter drafting?"}
+    return {
+        "reply": reply,
+        "source": "rag_local" if retrieved_chunks else "local",
+        "resume_id": analysis.id if analysis else None,
+        "rag_chunks_used": len(retrieved_chunks),
+    }
 
 
 @app.post("/api/generate-cover-letter")
-def generate_cover_letter(payload: CoverLetterRequest, db: Session = Depends(get_db)):
+def generate_cover_letter(
+    payload: CoverLetterRequest,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
     role = (payload.role or "Software Engineer").strip()
     job_description = (payload.job_description or "").strip()
-    matched_skills = payload.matched_skills or []
-    highlights = payload.highlights or []
+    matched_skills = [s.strip() for s in (payload.matched_skills or []) if s and s.strip()]
+    highlights = [h.strip() for h in (payload.highlights or []) if h and h.strip()]
     tone = (payload.tone or "formal").strip().lower()
-    paragraphs = max(3, min(5, int(payload.paragraphs or 5)))
+    paragraphs = max(3, min(5, int(payload.paragraphs or 4)))
 
+    analysis = None
     if payload.resume_id:
-        analysis = db.query(ResumeAnalysis).filter(ResumeAnalysis.id == payload.resume_id).first()
-        if analysis:
-            role = analysis.job_role or role
-            matched_skills = matched_skills or (analysis.matched_skills or [])
-            if not highlights and analysis.suggestions:
-                highlights = [
-                    line.strip().lstrip("-").strip()
-                    for line in analysis.suggestions.splitlines()
-                    if line.strip()
-                ][:3]
+        analysis = _get_owned_analysis(db, payload.resume_id, current_user)
+        role = analysis.job_role or role
+        if not matched_skills:
+            matched_skills = list(analysis.matched_skills or [])
+        if not highlights and analysis.file_path and os.path.exists(analysis.file_path):
+            parsed_text = extract_text_from_file(analysis.file_path, analysis.resume_name or "")
+            parsed = extract_resume_sections(parsed_text)
+            highlights = parsed.get("projects_extracted", [])[:2]
 
-    top_skills = ", ".join(matched_skills[:5]) if matched_skills else "problem solving, collaboration, and delivery"
-    jd_focus = (
-        "Your job description emphasizes impact, ownership, and role-aligned execution."
-        if not job_description
-        else f"The posted requirements highlight: {job_description[:240]}."
+    skills_sentence = (
+        f"Based on my resume, my experience includes {', '.join(matched_skills[:6])}."
+        if matched_skills
+        else "I am eager to apply my background and continue building relevant technical skills for this role."
     )
-    achievement_line = highlights[0] if highlights else "I consistently deliver measurable outcomes and maintain high engineering quality."
+    jd_sentence = (
+        f"I noted the role highlights: {job_description[:220]}."
+        if job_description
+        else f"I am particularly interested in contributing to your team in the {role} capacity."
+    )
+    highlight_sentence = (
+        f"A relevant highlight from my resume: {highlights[0]} [Add verified outcome or metric here]."
+        if highlights
+        else "[Add 1–2 factual project highlights and verified outcomes from your experience here]."
+    )
 
-    intro_line = (
+    intro = (
         f"I am writing to express my interest in the {role} position."
         if tone == "formal"
-        else f"I am excited to apply for the {role} role."
+        else f"I am excited to apply for the {role} role and contribute to your team."
     )
+    signer = current_user.fullname or "[Your Name]"
 
     parts = [
         "Dear Hiring Manager,",
-        (
-            f"{intro_line} I am excited about the opportunity to contribute to your team "
-            "by combining technical execution with business-focused outcomes."
-        ),
-        (
-            f"My recent experience aligns closely with this role, especially across {top_skills}. "
-            "I have delivered production-grade work that improves reliability, performance, and user value through pragmatic architecture and iterative delivery."
-        ),
-        (
-            f"{achievement_line} In prior projects, I focused on clear ownership, cross-functional collaboration, "
-            "and measurable improvements that supported both product and engineering goals."
-        ),
-        (
-            f"{jd_focus} I am confident that my background and execution mindset would make me a strong addition to your organization."
-        ),
-        "Thank you for your time and consideration. I would welcome the opportunity to discuss how I can contribute to your team.",
-        "Sincerely,\nCandidate",
+        intro,
+        skills_sentence,
+        highlight_sentence,
+        jd_sentence,
+        "Thank you for considering my application. I would welcome the opportunity to discuss how my verified skills align with your team's needs.",
+        f"Sincerely,\n{signer}",
     ]
+    body_count = min(paragraphs, 4)
+    selected_middle = parts[1 : 1 + body_count]
+    letter = "\n\n".join([parts[0], *selected_middle, parts[-2], parts[-1]])
 
-    body = parts[: paragraphs + 2]  # greeting + selected paragraphs + close
-    letter = "\n\n".join(body)
-
-    return {"cover_letter": letter}
+    return {
+        "cover_letter": letter,
+        "note": "Review and replace any bracketed placeholders with factual details before sending.",
+    }
 
 
 @app.post("/api/recalculate-score")
-def recalculate_score(payload: RecalculateRequest, db: Session = Depends(get_db)):
-    analysis = db.query(ResumeAnalysis).filter(ResumeAnalysis.id == payload.analysis_id).first()
-    if not analysis:
-        raise HTTPException(status_code=404, detail="Analysis not found")
+def recalculate_score(
+    payload: RecalculateRequest,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    analysis = _get_owned_analysis(db, payload.analysis_id, current_user)
     if not analysis.file_path or not os.path.exists(analysis.file_path):
-        raise HTTPException(status_code=404, detail="Original resume file not found")
+        raise HTTPException(status_code=404, detail="Original resume file not found on server.")
 
     resume_text = extract_text_from_file(analysis.file_path, analysis.resume_name or "")
-    target_role = payload.role or analysis.job_role or "Software Engineer"
-    effective_jd = payload.job_description or _default_job_description(target_role)
+    target_role = (payload.role or analysis.job_role or "Software Engineer").strip()
+    effective_jd = (payload.job_description or "").strip() or _default_job_description(target_role)
 
     score, matched, missing, breakdown = calculate_ats_score(
         resume_text, effective_jd, selected_role=target_role
@@ -708,18 +721,24 @@ def recalculate_score(payload: RecalculateRequest, db: Session = Depends(get_db)
         missing, role=target_role, resume_text=resume_text
     )
 
-    analysis.job_role = target_role
-    analysis.ats_score = score
-    analysis.matched_skills = matched
-    analysis.missing_skills = missing
-    analysis.suggestions = "\n".join(f"- {item}" for item in suggestions)
-    db.commit()
-    db.refresh(analysis)
+    try:
+        analysis.job_role = target_role
+        analysis.ats_score = score
+        analysis.matched_skills = matched
+        analysis.missing_skills = missing
+        analysis.suggestions = "\n".join(f"- {item}" for item in suggestions)
+        db.commit()
+        db.refresh(analysis)
+    except Exception as exc:
+        db.rollback()
+        logger.exception("Recalculate failed: %s", exc)
+        raise HTTPException(status_code=500, detail="Unable to save recalculated score.")
 
     return {
         "id": analysis.id,
         "job_role": analysis.job_role,
         "ats_score": analysis.ats_score,
+        "score_disclaimer": SCORE_DISCLAIMER,
         "matched_skills": analysis.matched_skills,
         "missing_skills": analysis.missing_skills,
         "score_breakdown": breakdown,
@@ -730,61 +749,66 @@ def recalculate_score(payload: RecalculateRequest, db: Session = Depends(get_db)
 
 
 @app.post("/api/interview-questions")
-def interview_questions(payload: InterviewQuestionRequest, db: Session = Depends(get_db)):
+def interview_questions(
+    payload: InterviewQuestionRequest,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
     resume_text = (payload.resume_text or "").strip()
     role = (payload.role or "").strip() or "Software Engineer"
 
     if payload.analysis_id:
-        analysis = db.query(ResumeAnalysis).filter(ResumeAnalysis.id == payload.analysis_id).first()
-        if analysis:
-            if not payload.role:
-                role = analysis.job_role or role
-            if analysis.file_path and os.path.exists(analysis.file_path):
-                resume_text = extract_text_from_file(analysis.file_path, analysis.resume_name or "")
+        analysis = _get_owned_analysis(db, payload.analysis_id, current_user)
+        if not payload.role:
+            role = analysis.job_role or role
+        if analysis.file_path and os.path.exists(analysis.file_path):
+            resume_text = extract_text_from_file(analysis.file_path, analysis.resume_name or "")
 
     if not resume_text:
         return {
-            "hr": ["Tell me about yourself and your most relevant experience."],
-            "technical": [f"What core skills are required for a {role} role?"],
-            "project_based": ["Describe a project where you improved a measurable KPI."],
+            "hr": ["Tell me about yourself and the work most relevant to this role."],
+            "technical": [f"What core skills are most important for a {role} role?"],
+            "project_based": ["Walk through a project you built and the measurable outcome."],
         }
-
     return generate_interview_questions(resume_text, role)
 
 
 @app.post("/api/ats-format-check")
-def ats_format_check(payload: RecalculateRequest, db: Session = Depends(get_db)):
-    analysis = db.query(ResumeAnalysis).filter(ResumeAnalysis.id == payload.analysis_id).first()
-    if not analysis:
-        raise HTTPException(status_code=404, detail="Analysis not found")
+def ats_format_check(
+    payload: RecalculateRequest,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    analysis = _get_owned_analysis(db, payload.analysis_id, current_user)
     if not analysis.file_path or not os.path.exists(analysis.file_path):
-        raise HTTPException(status_code=404, detail="Original resume file not found")
+        raise HTTPException(status_code=404, detail="Original resume file not found on server.")
 
     resume_text = extract_text_from_file(analysis.file_path, analysis.resume_name or "")
     parsed = extract_resume_sections(resume_text)
     checks = parsed.get("ats_format_check", {})
     issues = []
     if not checks.get("has_summary"):
-        issues.append("Add a short summary/profile section at the top.")
+        issues.append("Add a short summary section at the top.")
     if not checks.get("has_experience"):
-        issues.append("Add a clear Experience section with timeline and outcomes.")
+        issues.append("Add a clear Experience section with dates and outcomes.")
     if not checks.get("has_projects"):
-        issues.append("Add a Projects section with measurable results.")
+        issues.append("Add a Projects section describing tools and results.")
     if not checks.get("has_skills"):
-        issues.append("Add a dedicated Skills section with role-relevant tools.")
+        issues.append("Add a dedicated Skills section with verified tools.")
     if not checks.get("has_education"):
         issues.append("Add an Education section for ATS completeness.")
-
     return {"checks": checks, "issues": issues}
 
 
 @app.post("/api/improve-resume")
-def improve_resume(payload: RecalculateRequest, db: Session = Depends(get_db)):
-    analysis = db.query(ResumeAnalysis).filter(ResumeAnalysis.id == payload.analysis_id).first()
-    if not analysis:
-        raise HTTPException(status_code=404, detail="Analysis not found")
+def improve_resume(
+    payload: RecalculateRequest,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    analysis = _get_owned_analysis(db, payload.analysis_id, current_user)
     if not analysis.file_path or not os.path.exists(analysis.file_path):
-        raise HTTPException(status_code=404, detail="Original resume file not found")
+        raise HTTPException(status_code=404, detail="Original resume file not found on server.")
 
     resume_text = extract_text_from_file(analysis.file_path, analysis.resume_name or "")
     bullets = [
@@ -803,12 +827,16 @@ def improve_resume(payload: RecalculateRequest, db: Session = Depends(get_db)):
 
 
 @app.get("/api/global-search")
-def global_search(q: str = "", db: Session = Depends(get_db)):
+def global_search(
+    q: str = "",
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
     query = (q or "").strip().lower()
     if not query:
         return {"resumes": [], "skills": [], "roles": []}
 
-    analyses = db.query(ResumeAnalysis).order_by(ResumeAnalysis.created_at.desc()).all()
+    analyses = _user_analyses_query(db, current_user).order_by(ResumeAnalysis.created_at.desc()).all()
     resumes = []
     roles = set()
     skills = set()
@@ -816,7 +844,12 @@ def global_search(q: str = "", db: Session = Depends(get_db)):
     for item in analyses:
         if query in (item.resume_name or "").lower() or query in (item.job_role or "").lower():
             resumes.append(
-                {"id": item.id, "resume_name": item.resume_name, "job_role": item.job_role, "ats_score": item.ats_score}
+                {
+                    "id": item.id,
+                    "resume_name": item.resume_name,
+                    "job_role": item.job_role,
+                    "ats_score": item.ats_score,
+                }
             )
         if query in (item.job_role or "").lower():
             roles.add(item.job_role)
@@ -824,44 +857,90 @@ def global_search(q: str = "", db: Session = Depends(get_db)):
             if query in skill.lower():
                 skills.add(skill)
 
-    return {"resumes": resumes[:20], "skills": sorted(skills)[:20], "roles": sorted([r for r in roles if r])[:20]}
+    return {"resumes": resumes[:20], "skills": sorted(skills)[:20], "roles": sorted(r for r in roles if r)[:20]}
+
+
+@app.patch("/analyses/{analysis_id}")
+@app.put("/analyses/{analysis_id}/rename")
+def rename_analysis(
+    analysis_id: int,
+    payload: schemas.RenameAnalysisRequest,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    analysis = _get_owned_analysis(db, analysis_id, current_user)
+    new_name = os.path.basename(payload.resume_name.strip())
+    if not new_name:
+        raise HTTPException(status_code=400, detail="Resume name cannot be empty.")
+    try:
+        analysis.resume_name = new_name
+        db.commit()
+        db.refresh(analysis)
+        return {
+            "id": analysis.id,
+            "resume_name": analysis.resume_name,
+            "job_role": analysis.job_role,
+            "ats_score": analysis.ats_score,
+            "date": analysis.created_at.isoformat() if analysis.created_at else None,
+        }
+    except Exception as exc:
+        db.rollback()
+        logger.exception("Rename failed: %s", exc)
+        raise HTTPException(status_code=500, detail="Unable to rename resume.")
 
 
 @app.delete("/candidate/{candidate_id}")
-def delete_candidate(candidate_id: int, db: Session = Depends(get_db)):
-    candidate = db.query(ResumeAnalysis).filter(ResumeAnalysis.id == candidate_id).first()
-    if not candidate:
-        raise HTTPException(status_code=404, detail="Candidate not found")
-        
+@app.delete("/analyses/{candidate_id}")
+def delete_candidate(
+    candidate_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    candidate = _get_owned_analysis(db, candidate_id, current_user)
     file_path = candidate.file_path
+    try:
+        db.delete(candidate)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        logger.exception("Delete analysis failed: %s", exc)
+        raise HTTPException(status_code=500, detail="Unable to delete record.")
+
     if file_path and os.path.exists(file_path):
-        os.remove(file_path)
-        
-    db.delete(candidate)
-    db.commit()
-    return {"ok": True, "message": "Candidate deleted successfully"}
+        try:
+            os.remove(file_path)
+        except OSError:
+            pass
+    return {"ok": True, "message": "Resume deleted successfully."}
 
 
 @app.get("/download/{candidate_id}")
-def download_candidate(candidate_id: int, db: Session = Depends(get_db)):
-    candidate = db.query(ResumeAnalysis).filter(ResumeAnalysis.id == candidate_id).first()
-    if not candidate:
-        raise HTTPException(status_code=404, detail="Candidate not found")
-        
+def download_candidate(
+    candidate_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    candidate = _get_owned_analysis(db, candidate_id, current_user)
     file_path = candidate.file_path
     if not file_path or not os.path.exists(file_path):
-        raise HTTPException(status_code=404, detail="Resume file not found on server")
-        
-    return FileResponse(path=file_path, filename=candidate.resume_name, media_type='application/octet-stream')
+        raise HTTPException(status_code=404, detail="Resume file not found on server.")
+    return FileResponse(
+        path=file_path,
+        filename=os.path.basename(candidate.resume_name or "resume.pdf"),
+        media_type="application/octet-stream",
+    )
 
 
 @app.get("/dashboard", response_model=DashboardStats)
-def get_dashboard_stats(db: Session = Depends(get_db)):
-    total = db.query(ResumeAnalysis).count()
-    if total == 0:
-        avg_score = 0.0
-    else:
-        scores = [a.ats_score for a in db.query(ResumeAnalysis.ats_score).all()]
+def get_dashboard_stats(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    query = _user_analyses_query(db, current_user)
+    total = query.count()
+    avg_score = 0.0
+    if total > 0:
+        scores = [float(a.ats_score or 0) for a in query.all()]
         avg_score = sum(scores) / total
 
     return DashboardStats(
@@ -875,72 +954,119 @@ def get_dashboard_stats(db: Session = Depends(get_db)):
 @app.get("/analyses")
 @app.get("/analysis")
 @app.get("/resumes")
-def list_analyses(db: Session = Depends(get_db)):
-    analyses = db.query(ResumeAnalysis).order_by(ResumeAnalysis.created_at.desc()).all()
-    results = [
+def list_analyses(
+    search: Optional[str] = None,
+    role: Optional[str] = None,
+    min_score: Optional[int] = Query(default=None, ge=0, le=100),
+    sort: Optional[str] = Query(default="date_desc"),
+    limit: Optional[int] = Query(default=None, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    query = _user_analyses_query(db, current_user)
+
+    if search and search.strip():
+        pattern = f"%{search.strip()}%"
+        query = query.filter(
+            or_(
+                ResumeAnalysis.resume_name.ilike(pattern),
+                ResumeAnalysis.job_role.ilike(pattern),
+            )
+        )
+    if role and role.strip():
+        query = query.filter(ResumeAnalysis.job_role.ilike(f"%{role.strip()}%"))
+    if min_score is not None:
+        query = query.filter(ResumeAnalysis.ats_score >= min_score)
+
+    if sort == "date_asc":
+        query = query.order_by(ResumeAnalysis.created_at.asc())
+    elif sort == "score_desc":
+        query = query.order_by(ResumeAnalysis.ats_score.desc(), ResumeAnalysis.created_at.desc())
+    elif sort == "score_asc":
+        query = query.order_by(ResumeAnalysis.ats_score.asc(), ResumeAnalysis.created_at.desc())
+    elif sort == "name_asc":
+        query = query.order_by(ResumeAnalysis.resume_name.asc())
+    else:
+        query = query.order_by(ResumeAnalysis.created_at.desc())
+
+    if offset:
+        query = query.offset(offset)
+    if limit is not None:
+        query = query.limit(limit)
+
+    analyses = query.all()
+    return [
         {
             "id": a.id,
             "resume_name": a.resume_name,
             "job_role": a.job_role,
             "ats_score": a.ats_score,
+            "matched_skills": a.matched_skills or [],
+            "missing_skills": a.missing_skills or [],
             "date": a.created_at.isoformat() if a.created_at else None,
         }
         for a in analyses
     ]
-    return results
 
 
 @app.get("/analyses/{analysis_id}")
-def get_analysis_by_id(analysis_id: int, db: Session = Depends(get_db)):
-    analysis = db.query(ResumeAnalysis).filter(ResumeAnalysis.id == analysis_id).first()
-    if not analysis:
-        raise HTTPException(status_code=404, detail="Analysis not found")
-
-    suggestions = []
-    raw_suggestions = analysis.suggestions or ""
-    for line in raw_suggestions.split("\n"):
-        cleaned = line.strip().lstrip("-").strip()
-        if cleaned:
-            suggestions.append(cleaned)
+def get_analysis_by_id(
+    analysis_id: int,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    analysis = _get_owned_analysis(db, analysis_id, current_user)
+    suggestions = [
+        line.strip().lstrip("-").strip()
+        for line in (analysis.suggestions or "").split("\n")
+        if line.strip()
+    ]
 
     resume_text = ""
     if analysis.file_path and os.path.exists(analysis.file_path):
         resume_text = extract_text_from_file(analysis.file_path, analysis.resume_name or "")
 
+    target_role = analysis.job_role or "Software Engineer"
     if resume_text:
         score, matched, missing, score_breakdown = calculate_ats_score(
             resume_text,
-            _default_job_description(analysis.job_role or "Software Engineer"),
-            selected_role=analysis.job_role or "Software Engineer",
+            _default_job_description(target_role),
+            selected_role=target_role,
         )
         jd_match = calculate_job_description_match(
             resume_text,
-            _default_job_description(analysis.job_role or "Software Engineer"),
-            selected_role=analysis.job_role or "Software Engineer",
+            _default_job_description(target_role),
+            selected_role=target_role,
         )
         parsed_sections = extract_resume_sections(resume_text)
         ai_suggestions = generate_smart_suggestions(
-            missing,
-            role=analysis.job_role or "Software Engineer",
-            resume_text=resume_text,
+            missing, role=target_role, resume_text=resume_text
         )
         matched_skills = matched
         missing_skills = missing
         ats_score = score
     else:
+        base = float(analysis.ats_score or 0)
         score_breakdown = {
-            "skills": max(40.0, min(95.0, float(analysis.ats_score or 0))),
-            "experience": max(35.0, min(92.0, float(analysis.ats_score or 0) - 4)),
-            "projects": max(35.0, min(92.0, float(analysis.ats_score or 0) - 2)),
-            "formatting": max(35.0, min(92.0, float(analysis.ats_score or 0) - 5)),
+            "skills": round(base, 2),
+            "experience": round(max(0.0, base - 4), 2),
+            "projects": round(max(0.0, base - 2), 2),
+            "formatting": round(max(0.0, base - 3), 2),
         }
-        jd_match = {"match_percent": int(analysis.ats_score or 0), "matched_keywords": [], "missing_keywords": [], "suggestions": []}
-        parsed_sections = {"name": "Candidate", "skills_extracted": analysis.matched_skills or [], "experience_extracted": "", "projects_extracted": []}
-        ai_suggestions = generate_smart_suggestions(
-            analysis.missing_skills or [],
-            role=analysis.job_role or "Software Engineer",
-            resume_text="\n".join(suggestions),
-        )
+        jd_match = {
+            "match_percent": int(base),
+            "matched_keywords": [],
+            "missing_keywords": [],
+            "suggestions": [],
+        }
+        parsed_sections = {
+            "name": "Candidate",
+            "skills_extracted": analysis.matched_skills or [],
+            "experience_extracted": "Original file unavailable for text preview",
+            "projects_extracted": [],
+        }
+        ai_suggestions = []
         matched_skills = analysis.matched_skills or []
         missing_skills = analysis.missing_skills or []
         ats_score = analysis.ats_score
@@ -950,6 +1076,7 @@ def get_analysis_by_id(analysis_id: int, db: Session = Depends(get_db)):
         "resume_name": analysis.resume_name,
         "job_role": analysis.job_role,
         "ats_score": ats_score,
+        "score_disclaimer": SCORE_DISCLAIMER,
         "matched_skills": matched_skills,
         "missing_skills": missing_skills,
         "suggestions": suggestions,
@@ -962,84 +1089,104 @@ def get_analysis_by_id(analysis_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/score-history")
-def get_score_history(db: Session = Depends(get_db)):
-    analyses = db.query(ResumeAnalysis).order_by(ResumeAnalysis.created_at.asc()).all()
-    return [
-        {"name": f"Run {idx + 1}", "score": a.ats_score}
-        for idx, a in enumerate(analyses)
-    ]
+def get_score_history(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    analyses = _user_analyses_query(db, current_user).order_by(ResumeAnalysis.created_at.asc()).all()
+    return [{"name": f"Run {idx + 1}", "score": a.ats_score} for idx, a in enumerate(analyses)]
 
 
 @app.get("/section-scores")
-def get_section_scores(db: Session = Depends(get_db)):
-    latest = db.query(ResumeAnalysis).order_by(ResumeAnalysis.created_at.desc()).first()
-    base_score = latest.ats_score if latest else 60
-
-    return [
-        {"name": "Experience", "score": max(0, min(100, base_score + 5))},
-        {"name": "Skills", "score": max(0, min(100, base_score + 10))},
-        {"name": "Education", "score": max(0, min(100, base_score - 5))},
-        {"name": "Projects", "score": max(0, min(100, base_score - 10))},
-    ]
+def get_section_scores(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    latest = _user_analyses_query(db, current_user).order_by(ResumeAnalysis.created_at.desc()).first()
+    if not latest:
+        return []
+    if latest.file_path and os.path.exists(latest.file_path):
+        resume_text = extract_text_from_file(latest.file_path, latest.resume_name or "")
+        if resume_text:
+            _, _, _, breakdown = calculate_ats_score(
+                resume_text,
+                _default_job_description(latest.job_role or "Software Engineer"),
+                selected_role=latest.job_role or "Software Engineer",
+            )
+            return [{"name": k.title(), "score": v} for k, v in breakdown.items()]
+    base = float(latest.ats_score or 0)
+    return [{"name": "Overall", "score": base}]
 
 
 @app.get("/recent-analyses")
-def recent_analyses(db: Session = Depends(get_db)):
-    return list_analyses(db)
+def recent_analyses(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    return list_analyses(limit=10, db=db, current_user=current_user)
 
 
 @app.get("/analytics/overview")
-def analytics_overview(db: Session = Depends(get_db)):
-    total = db.query(ResumeAnalysis).count()
+def analytics_overview(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    query = _user_analyses_query(db, current_user)
+    total = query.count()
     if total == 0:
-        avg_score = 0.0
-        good_matches = 0
-    else:
-        scores = [a.ats_score for a in db.query(ResumeAnalysis.ats_score).all()]
-        avg_score = sum(scores) / total
-        good_matches = db.query(ResumeAnalysis).filter(ResumeAnalysis.ats_score >= 80).count()
-    
+        return {"total_resumes": 0, "avg_score": 0.0, "recent_matches": 0}
+    scores = [float(a.ats_score or 0) for a in query.all()]
+    avg_score = sum(scores) / total
+    good_matches = sum(1 for s in scores if s >= 80)
     return {
         "total_resumes": total,
         "avg_score": round(avg_score, 2),
-        "recent_matches": good_matches
+        "recent_matches": good_matches,
     }
 
 
 @app.get("/analytics/skills")
-def analytics_skills(db: Session = Depends(get_db)):
-    skill_counts = {}
-    analyses = db.query(ResumeAnalysis.matched_skills).all()
-    for row in analyses:
-        skills = row[0] or []
-        for skill in skills:
-            skill_counts[skill] = skill_counts.get(skill, 0) + 1
-            
-    sorted_skills = sorted(skill_counts.items(), key=lambda x: x[1], reverse=True)[:5]
+def analytics_skills(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    skill_counts: dict[str, int] = {}
+    for row in _user_analyses_query(db, current_user).all():
+        for skill in row.matched_skills or []:
+            key = str(skill).strip().lower()
+            if key:
+                skill_counts[key] = skill_counts.get(key, 0) + 1
+    sorted_skills = sorted(skill_counts.items(), key=lambda x: x[1], reverse=True)[:8]
     return [{"name": k.title(), "count": v} for k, v in sorted_skills]
 
 
 @app.get("/analytics/scores")
-def analytics_scores(db: Session = Depends(get_db)):
+def analytics_scores(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
     ranges = {"0-50": 0, "50-80": 0, "80+": 0}
-    scores = db.query(ResumeAnalysis.ats_score).all()
-    for row in scores:
-        score = row[0]
-        if score <= 50: ranges["0-50"] += 1
-        elif score <= 80: ranges["50-80"] += 1
-        else: ranges["80+"] += 1
+    for row in _user_analyses_query(db, current_user).all():
+        score = float(row.ats_score or 0)
+        if score < 50:
+            ranges["0-50"] += 1
+        elif score < 80:
+            ranges["50-80"] += 1
+        else:
+            ranges["80+"] += 1
     return [{"name": k, "value": v} for k, v in ranges.items()]
 
 
 @app.get("/analytics/trend")
-def analytics_trend(db: Session = Depends(get_db)):
-    counts_by_date = {}
-    analyses = db.query(ResumeAnalysis.created_at).all()
-    for row in analyses:
-        if row[0]:
-            date_str = row[0].strftime("%Y-%m-%d")
+def analytics_trend(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    counts_by_date: dict[str, int] = {}
+    for row in _user_analyses_query(db, current_user).all():
+        if row.created_at:
+            date_str = row.created_at.strftime("%Y-%m-%d")
             counts_by_date[date_str] = counts_by_date.get(date_str, 0) + 1
-            
     sorted_dates = sorted(counts_by_date.items(), key=lambda x: x[0])
     return [{"date": k, "count": v} for k, v in sorted_dates]
 
@@ -1050,92 +1197,78 @@ def list_candidates(
     skills: Optional[str] = None,
     min_score: Optional[int] = None,
     max_score: Optional[int] = None,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
 ):
-    query = db.query(ResumeAnalysis)
-    
-    if search:
-        search_lower = f"%{search.lower()}%"
+    query = _user_analyses_query(db, current_user)
+    if search and search.strip():
+        search_lower = f"%{search.strip()}%"
         query = query.filter(
             or_(
                 ResumeAnalysis.resume_name.ilike(search_lower),
-                ResumeAnalysis.job_role.ilike(search_lower)
+                ResumeAnalysis.job_role.ilike(search_lower),
             )
         )
-        
     if min_score is not None:
         query = query.filter(ResumeAnalysis.ats_score >= min_score)
     if max_score is not None:
         query = query.filter(ResumeAnalysis.ats_score <= max_score)
-        
-    analyses = query.all()
-    
-    if skills:
-        skill_list = [s.strip().lower() for s in skills.split(",")]
-        # Filter python-side for JSON contains depending on schema limits
-        filtered = []
-        for a in analyses:
-            candidate_skills = [sk.lower() for sk in (a.matched_skills or [])]
-            if any(s in candidate_skills for s in skill_list):
-                filtered.append(a)
-        analyses = filtered
 
-    out = []
-    for a in analyses:
-        out.append({
+    analyses = query.order_by(ResumeAnalysis.created_at.desc()).all()
+    if skills:
+        skill_list = [s.strip().lower() for s in skills.split(",") if s.strip()]
+        if skill_list:
+            analyses = [
+                a
+                for a in analyses
+                if any(s in [sk.lower() for sk in (a.matched_skills or [])] for s in skill_list)
+            ]
+
+    return [
+        {
             "id": a.id,
-            "name": a.resume_name.replace(".pdf", "").replace("_", " ").title(),
+            "name": (a.resume_name or "Untitled").replace(".pdf", "").replace(".docx", "").replace("_", " ").title(),
+            "resume_name": a.resume_name,
             "role": a.job_role,
             "ats_score": a.ats_score,
             "skills": a.matched_skills or [],
             "missing_skills": a.missing_skills or [],
             "suggestions": a.suggestions,
-            "status": "High Match" if a.ats_score >= 80 else ("Good Match" if a.ats_score >= 60 else "Low Match"),
-            "date": a.created_at.isoformat() if a.created_at else None
-        })
-    return out
+            "status": "High Match" if (a.ats_score or 0) >= 80 else ("Good Match" if (a.ats_score or 0) >= 60 else "Low Match"),
+            "date": a.created_at.isoformat() if a.created_at else None,
+        }
+        for a in analyses
+    ]
 
 
 @app.post("/candidates/match")
-def match_candidates(job_description: str = Form(...), db: Session = Depends(get_db)):
-    """
-    Uses scikit-learn TF-IDF to calculate Cosine Similarity specifically against the candidates
-    present in the DB against the requested Job Description.
-    """
-    analyses = db.query(ResumeAnalysis).all()
+def match_candidates(
+    job_description: str = Form(...),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    analyses = _user_analyses_query(db, current_user).all()
     results = []
-    
-    # Pre-parse vectors if needed or rely on base ATS score + JD keyword boosting
     for a in analyses:
-        match_score = a.ats_score
-        
-        # We can implement a fast text-check if we dynamically extract their PDF 
-        # But to be robust and performant, we boost the database's pre-computed
-        # score mathematically using TF-IDF logic mapped across their explicit skills!
-        
+        match_score = float(a.ats_score or 0)
         if job_description and a.matched_skills:
             try:
                 candidate_skills_str = " ".join(a.matched_skills)
-                vectorizer = TfidfVectorizer(stop_words='english')
+                vectorizer = TfidfVectorizer(stop_words="english")
                 tfidf_matrix = vectorizer.fit_transform([job_description.lower(), candidate_skills_str])
-                
-                # Semantic relevance between the JD and the candidate's known skills
                 similarity = cosine_similarity(tfidf_matrix[0:1], tfidf_matrix[1:2])[0][0]
-                
-                # Blend the ATS score (70%) with the JD similarity semantic score (30%)
                 semantic_boost = int(similarity * 100)
                 match_score = min(100, int((match_score * 0.7) + (semantic_boost * 0.3)))
-                
             except Exception:
                 pass
-                
-        results.append({
-            "id": a.id,
-            "name": a.resume_name.replace(".pdf", "").replace("_", " ").title(),
-            "role": a.job_role,
-            "match_percentage": match_score,
-            "skills": a.matched_skills or []
-        })
-        
+        results.append(
+            {
+                "id": a.id,
+                "name": (a.resume_name or "Untitled").replace(".pdf", "").replace(".docx", "").replace("_", " ").title(),
+                "role": a.job_role,
+                "match_percentage": int(round(match_score)),
+                "skills": a.matched_skills or [],
+            }
+        )
     results.sort(key=lambda x: x["match_percentage"], reverse=True)
     return results

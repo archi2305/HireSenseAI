@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import axios from "axios"
 import { Workflow, ArrowRight } from "lucide-react"
 import EmptyState from "../components/EmptyState"
-import { API_BASE_URL } from "../services/api"
+import { rootApi } from "../services/api"
 
 const getPipelineStatus = (score) => {
   const numeric = Number(score || 0)
@@ -21,7 +20,7 @@ export default function Pipelines() {
     const fetchPipelines = async () => {
       setLoading(true)
       try {
-        const response = await axios.get(`${API_BASE_URL}/candidates`)
+        const response = await rootApi.get("/candidates")
         const normalized = (Array.isArray(response.data) ? response.data : []).map((item) => ({
           id: item.id,
           name: item.name,

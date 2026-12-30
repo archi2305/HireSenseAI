@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react"
-import axios from "axios"
+import { useEffect, useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { FileText, Download, Trash2, ExternalLink, Upload, Search } from "lucide-react"
+import { FileText, Download, Trash2, ExternalLink, Upload, Search, Pencil, Check, X } from "lucide-react"
 import toast from "react-hot-toast"
-import { API_BASE_URL } from "../services/api"
+import { downloadProtectedFile, extractApiError } from "../services/api"
+import { fetchAnalysesHistory, renameAnalysis, deleteAnalysis } from "../services/analysisService"
 import ConfirmModal from "../components/ConfirmModal"
 import EmptyState from "../components/EmptyState"
 
@@ -19,22 +19,25 @@ function MyResumes({ searchQuery = "", showHeader = true }) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [localSearch, setLocalSearch] = useState(searchQuery)
+  const [sortBy, setSortBy] = useState("date_desc")
   const [deleteTarget, setDeleteTarget] = useState(null)
   const [deleting, setDeleting] = useState(false)
+  const [editingId, setEditingId] = useState(null)
+  const [editingName, setEditingName] = useState("")
+  const [renaming, setRenaming] = useState(false)
 
   useEffect(() => {
     setLocalSearch(searchQuery)
   }, [searchQuery])
 
-  const fetchResumes = async () => {
+  const loadResumes = async () => {
     setLoading(true)
     setError(null)
     try {
-      const response = await axios.get(`${API_BASE_URL}/analyses`)
-      setResumes(Array.isArray(response.data) ? response.data : [])
+      const data = await fetchAnalysesHistory({ sort: sortBy })
+      setResumes(data)
     } catch (err) {
-      console.error("Failed to load resumes", err)
-      setError("Unable to load resumes from the server.")
+      setError(err.message || "Unable to load resumes from the server.")
       setResumes([])
     } finally {
       setLoading(false)
@@ -42,43 +45,74 @@ function MyResumes({ searchQuery = "", showHeader = true }) {
   }
 
   useEffect(() => {
-    fetchResumes()
-  }, [])
+    loadResumes()
+  }, [sortBy])
+
+  const handleRenameSubmit = async (id) => {
+    const trimmed = editingName.trim()
+    if (!trimmed) {
+      toast.error("Resume name cannot be empty.")
+      return
+    }
+    setRenaming(true)
+    try {
+      const updated = await renameAnalysis(id, trimmed)
+      setResumes((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, resume_name: updated.resume_name } : item))
+      )
+      setEditingId(null)
+      toast.success("Resume renamed.")
+    } catch (err) {
+      toast.error(err.message || "Failed to rename resume.")
+    } finally {
+      setRenaming(false)
+    }
+  }
+
+  const handleDownload = async (resume) => {
+    try {
+      await downloadProtectedFile(`/download/${resume.id}`, resume.resume_name || "resume.pdf")
+    } catch (err) {
+      toast.error(extractApiError(err, "Unable to download resume file."))
+    }
+  }
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return
     setDeleting(true)
     try {
-      await axios.delete(`${API_BASE_URL}/candidate/${deleteTarget.id}`)
+      await deleteAnalysis(deleteTarget.id)
       toast.success("Resume deleted.")
       setResumes((prev) => prev.filter((item) => item.id !== deleteTarget.id))
       setDeleteTarget(null)
-    } catch {
-      toast.error("Failed to delete resume.")
+    } catch (err) {
+      toast.error(err.message || "Failed to delete resume.")
     } finally {
       setDeleting(false)
     }
   }
 
-  const query = (localSearch || "").trim().toLowerCase()
-  const filtered = resumes.filter((item) => {
-    if (!query) return true
-    return `${item.resume_name || ""} ${item.job_role || ""}`.toLowerCase().includes(query)
-  })
+  const filtered = useMemo(() => {
+    const query = (localSearch || "").trim().toLowerCase()
+    if (!query) return resumes
+    return resumes.filter((item) =>
+      `${item.resume_name || ""} ${item.job_role || ""}`.toLowerCase().includes(query)
+    )
+  }, [resumes, localSearch])
 
   return (
     <div className="space-y-6">
       {showHeader && (
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
             <p className="page-eyebrow">Library</p>
             <h2 className="page-title mt-1">My Resumes</h2>
             <p className="page-subtitle mt-1">
-              Manage uploaded resumes, inspect ATS score reports, or download original files.
+              Manage uploaded resumes, rename entries, download files, or open ATS score reports.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="relative min-w-[220px]">
+            <div className="relative min-w-[200px]">
               <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-theme-textSecondary" />
               <input
                 className="input pl-9"
@@ -87,6 +121,18 @@ function MyResumes({ searchQuery = "", showHeader = true }) {
                 onChange={(e) => setLocalSearch(e.target.value)}
               />
             </div>
+            <select
+              className="input w-auto"
+              aria-label="Sort resumes"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+            >
+              <option value="date_desc">Newest first</option>
+              <option value="date_asc">Oldest first</option>
+              <option value="score_desc">Highest score</option>
+              <option value="score_asc">Lowest score</option>
+              <option value="name_asc">Name (A–Z)</option>
+            </select>
             <button type="button" onClick={() => navigate("/analyzer")} className="btn btn-primary">
               <Upload size={15} />
               Upload Resume
@@ -96,7 +142,7 @@ function MyResumes({ searchQuery = "", showHeader = true }) {
       )}
 
       {error && (
-        <div className="rounded-lg border border-[var(--error-border)] bg-[var(--error-soft)] px-4 py-3 text-[13px] text-[var(--error)]">
+        <div role="alert" className="rounded-lg border border-[var(--error-border)] bg-[var(--error-soft)] px-4 py-3 text-[13px] text-[var(--error)]">
           {error}
         </div>
       )}
@@ -116,17 +162,16 @@ function MyResumes({ searchQuery = "", showHeader = true }) {
         <div className="card p-8">
           <EmptyState
             icon={FileText}
-            title={query ? "No matching resumes" : "No resumes uploaded yet"}
+            title={localSearch ? "No matching resumes" : "No resumes uploaded yet"}
             description={
-              query
+              localSearch
                 ? `No resumes matched “${localSearch}”. Try a different search term.`
-                : "Upload your first PDF or DOCX resume to start tracking ATS readiness."
+                : "Upload your first PDF or DOCX resume to start tracking estimated ATS readiness."
             }
             action={
-              !query && (
+              !localSearch && (
                 <button type="button" onClick={() => navigate("/analyzer")} className="btn btn-primary">
-                  <Upload size={14} />
-                  Upload Resume
+                  <Upload size={14} /> Upload Resume
                 </button>
               )
             }
@@ -136,25 +181,73 @@ function MyResumes({ searchQuery = "", showHeader = true }) {
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           {filtered.map((resume) => {
             const score = Number(resume.ats_score ?? 0)
+            const isEditing = editingId === resume.id
             return (
               <div key={resume.id} className="card card-interactive flex flex-col p-5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-theme-accentSoft text-theme-accentText">
                     <FileText size={18} />
                   </div>
-                  <span className={`badge tabular-nums ${scoreBadge(score)}`}>{score}% ATS</span>
+                  <span className={`badge tabular-nums ${scoreBadge(score)}`}>{score}% est.</span>
                 </div>
 
-                <h3 className="mt-4 text-[14px] font-semibold text-theme-text truncate" title={resume.resume_name}>
-                  {resume.resume_name || "Untitled Resume"}
-                </h3>
+                {isEditing ? (
+                  <div className="mt-4 flex items-center gap-1.5">
+                    <input
+                      className="input py-1.5 text-[13px]"
+                      value={editingName}
+                      onChange={(e) => setEditingName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") handleRenameSubmit(resume.id)
+                        if (e.key === "Escape") setEditingId(null)
+                      }}
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      disabled={renaming}
+                      onClick={() => handleRenameSubmit(resume.id)}
+                      aria-label="Save name"
+                      className="btn btn-primary p-2"
+                    >
+                      <Check size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditingId(null)}
+                      aria-label="Cancel rename"
+                      className="btn btn-secondary p-2"
+                    >
+                      <X size={13} />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="mt-4 flex items-center gap-1.5 min-w-0">
+                    <h3 className="text-[14px] font-semibold text-theme-text truncate" title={resume.resume_name}>
+                      {resume.resume_name || "Untitled Resume"}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingId(resume.id)
+                        setEditingName(resume.resume_name || "")
+                      }}
+                      aria-label={`Rename ${resume.resume_name}`}
+                      title="Rename resume"
+                      className="rounded p-1 text-theme-textMuted hover:bg-theme-hover hover:text-theme-text transition-colors shrink-0"
+                    >
+                      <Pencil size={12} />
+                    </button>
+                  </div>
+                )}
+
                 <p className="mt-0.5 text-[12px] text-theme-textSecondary truncate">
                   {resume.job_role || "General role"}
                 </p>
 
                 <div className="mt-4">
                   <div className="flex items-center justify-between text-[11px] text-theme-textSecondary mb-1.5">
-                    <span>ATS Score</span>
+                    <span>Est. Compatibility</span>
                     <span className="tabular-nums font-medium text-theme-text">{score}%</span>
                   </div>
                   <div className="h-1.5 w-full rounded-full bg-theme-surfaceMuted overflow-hidden">
@@ -185,16 +278,15 @@ function MyResumes({ searchQuery = "", showHeader = true }) {
                     <ExternalLink size={13} />
                     Report
                   </button>
-                  <a
-                    href={`${API_BASE_URL}/download/${resume.id}`}
-                    target="_blank"
-                    rel="noreferrer"
+                  <button
+                    type="button"
+                    onClick={() => handleDownload(resume)}
                     aria-label={`Download ${resume.resume_name}`}
                     title="Download file"
                     className="btn btn-secondary px-2.5 py-2"
                   >
                     <Download size={14} />
-                  </a>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setDeleteTarget(resume)}

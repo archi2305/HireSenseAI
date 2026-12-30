@@ -3,54 +3,54 @@ from typing import Dict, List
 
 ROLE_ACTION_TEMPLATES: Dict[str, List[str]] = {
     "Backend Developer": [
-        "Add a backend project using {skill} + REST API with latency and throughput metrics.",
-        "Show a production reliability achievement (uptime, error-rate reduction, or response-time gains).",
-        "Mention API design decisions, authentication strategy, and database modeling choices.",
+        "Add a backend project bullet highlighting {skill} and REST API work, plus real latency or throughput metrics if available.",
+        "Include a reliability outcome you actually achieved (uptime, error-rate change, or response-time improvement).",
+        "Briefly explain API design decisions, authentication approach, and database modeling choices.",
     ],
     "Frontend Developer": [
-        "Add a UI project with {skill} and report performance outcomes (LCP/CLS/TTI).",
-        "Highlight accessibility improvements and design-system consistency in shipped features.",
-        "Quantify user impact (conversion, retention, or engagement lift) from your UI changes.",
+        "Highlight a UI feature built with {skill} and include measured performance results (e.g., LCP/CLS) where applicable.",
+        "Note accessibility improvements or design-system contributions in shipped work.",
+        "Quantify actual user or business impact (e.g., adoption, load time, or defect reduction).",
     ],
     "Full Stack Developer": [
-        "Show an end-to-end project using {skill} with frontend, API, and database integration.",
-        "Quantify delivery impact: feature lead time, deployment frequency, or defect reduction.",
-        "Include architecture tradeoffs and scaling decisions for real traffic conditions.",
+        "Describe an end-to-end feature using {skill} across frontend, API, and database layers.",
+        "Include concrete delivery outcomes (feature scope, release cadence, or issue reduction).",
+        "Document architecture tradeoffs and scaling decisions from real projects.",
     ],
     "Mobile App Developer": [
-        "Add a mobile app case using {skill} with crash-rate or startup-time improvements.",
-        "Mention offline behavior, API sync strategy, and release quality metrics.",
-        "Show app store outcomes such as rating growth or retention improvements.",
+        "Describe a mobile feature using {skill} with real crash-rate or startup-time improvements.",
+        "Mention offline behavior, API sync strategy, and release quality checks.",
+        "Highlight verified app store or user-retention metrics where available.",
     ],
     "Data Analyst": [
-        "Add an analysis project with {skill} that drove a measurable business decision.",
-        "Show dashboard adoption metrics and the KPI movement after your recommendations.",
-        "Include data quality checks and validation process to improve trust in reporting.",
+        "Include an analysis project using {skill} that informed a real decision or outcome.",
+        "Mention dashboard adoption or measurable KPI shifts from your work.",
+        "Highlight data cleaning and validation steps that improved reporting reliability.",
     ],
     "Machine Learning Engineer": [
-        "Add an ML project with {skill} including baseline vs final model metrics.",
-        "Mention feature engineering choices and model monitoring in production.",
-        "Quantify model impact on business KPIs (cost reduction, conversion lift, churn drop).",
+        "Describe an ML project using {skill} with actual baseline vs. final evaluation metrics.",
+        "Mention feature engineering choices and model monitoring practices.",
+        "Connect model performance to verified product or operational outcomes.",
     ],
     "DevOps Engineer": [
-        "Show a {skill} implementation tied to deployment speed or incident reduction.",
-        "Include reliability metrics such as MTTR, change failure rate, and uptime gains.",
-        "Highlight infrastructure automation and security hardening outcomes.",
+        "Describe a {skill} implementation linked to real deployment speed or reliability improvements.",
+        "Include factual operational metrics such as MTTR, deploy frequency, or uptime where applicable.",
+        "Highlight infrastructure automation and security hardening work.",
     ],
     "UI/UX Designer": [
-        "Add a {skill} case study with usability test results and user-behavior impact.",
-        "Show process clarity: research insights, wireframes, prototypes, and iteration outcomes.",
-        "Quantify design impact through conversion, task completion, or satisfaction metrics.",
+        "Reference a {skill} case study with real usability testing findings or iteration outcomes.",
+        "Show clear process steps: research insights, wireframes, prototypes, and validated changes.",
+        "Quantify verified design impact (task completion, conversion, or satisfaction) where available.",
     ],
     "Cloud Engineer": [
-        "Add a cloud migration or deployment project using {skill} with uptime/cost metrics.",
-        "Highlight infrastructure reliability improvements and incident-response outcomes.",
-        "Show IaC and automation practices that reduced manual operations effort.",
+        "Highlight a cloud deployment or migration using {skill} with actual cost or reliability results.",
+        "Include incident-response or uptime outcomes from systems you maintained.",
+        "Note IaC and automation work that reduced manual operational tasks.",
     ],
     "Software Engineer": [
-        "Add a production feature built with {skill} and measurable user/business impact.",
-        "Quantify performance, quality, or delivery improvements from your implementation.",
-        "Highlight design tradeoffs and engineering decisions in real scenarios.",
+        "Add concrete evidence of {skill} inside a real project or work experience bullet.",
+        "Quantify real performance, quality, or delivery outcomes using accurate metrics.",
+        "Explain key design tradeoffs and engineering decisions you actually owned.",
     ],
 }
 
@@ -84,15 +84,20 @@ def _clean_bullets(text: str) -> List[str]:
     return bullets[:5]
 
 
-def improve_bullet_line(bullet: str, context: str = ""):
+def improve_bullet_line(bullet: str, context: str = "") -> str:
+    """Suggest an ATS-friendly rewrite template without fabricating metrics or experience."""
     raw = (bullet or "").strip().strip(".")
     if not raw:
-        return "Led cross-functional delivery that improved measurable business outcomes by 25%."
+        return "[Action Verb] [feature/system] using [actual tool/stack], resulting in [verified metric/outcome]."
 
-    cleaned = re.sub(r"^(built|developed|created|worked on|implemented)\s+", "", raw, flags=re.I)
-    context_hint = (context or "production systems").strip()
+    cleaned = re.sub(r"^(built|developed|created|worked on|implemented|designed|led)\s+", "", raw, flags=re.I).strip()
+    context_hint = (context or "your core stack").strip()
+    # Keep existing numbers if the user already provided them; otherwise prompt with a placeholder.
+    has_metric = bool(re.search(r"\d+%|\$\d+|\d+\s*(ms|s|sec|min|hr|hrs|hours|days|users|requests|x)", cleaned, flags=re.I))
+    if has_metric:
+        return f"Developed {cleaned} (context: {context_hint})."
     return (
-        f"Developed {cleaned} using {context_hint}, reducing cycle time by 25% and improving quality outcomes."
+        f"Developed {cleaned} (stack: {context_hint}), achieving [add verified impact, e.g., latency, error rate, or time saved]."
     )
 
 
@@ -101,17 +106,13 @@ def generate_suggestions(missing_skills, role: str = "", score_breakdown: Dict[s
     role_key = role if role in ROLE_ACTION_TEMPLATES else "Software Engineer"
     templates = ROLE_ACTION_TEMPLATES[role_key]
 
-    if deduped:
-        dynamic_skill = deduped[0]
-    else:
-        dynamic_skill = "relevant stack technologies"
-
+    dynamic_skill = deduped[0] if deduped else "relevant stack technologies"
     suggestions = [templates[0].format(skill=dynamic_skill), templates[1], templates[2]]
 
     if score_breakdown:
         weakest = min(score_breakdown, key=lambda key: score_breakdown[key])
         suggestions.append(
-            f"Strengthen the {weakest} section with quantified achievements to improve ATS relevance."
+            f"Focus next on your {weakest} section — use accurate, quantified achievements to improve estimated ATS compatibility."
         )
     return suggestions[:5]
 
@@ -120,21 +121,19 @@ def generate_smart_suggestions(missing_skills, role: str = "", resume_text: str 
     deduped = _dedupe_skills(missing_skills)
     seed_bullets = _clean_bullets(resume_text)
     if not seed_bullets:
-        fallback_skill = deduped[0] if deduped else "production systems"
-        seed_bullets = [f"Built {fallback_skill} solution"]
+        return []
 
-    selected = seed_bullets[:3]
     smart = []
-    for idx, bullet in enumerate(selected):
+    for idx, bullet in enumerate(seed_bullets[:3]):
         tip_skill = deduped[idx] if idx < len(deduped) else "relevant tooling"
         smart.append(
             {
                 "original": bullet,
                 "improved": improve_bullet_line(bullet, context=role or tip_skill),
                 "tips": [
-                    "Add measurable results",
-                    "Use action verbs",
-                    f"Mention tools used for {tip_skill}",
+                    "Replace placeholders with verified metrics only",
+                    "Lead with a strong action verb",
+                    f"Only list {tip_skill} if you have hands-on experience with it",
                 ],
             }
         )

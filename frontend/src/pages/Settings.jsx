@@ -19,7 +19,7 @@ import {
   Loader2,
 } from "lucide-react"
 import toast from "react-hot-toast"
-import api, { API_BASE_URL } from "../services/api"
+import api, { API_BASE_URL, rootApi } from "../services/api"
 import { useAuth } from "../context/AuthContext"
 import { useTheme } from "../context/ThemeContext"
 import ConfirmModal from "../components/ConfirmModal"
@@ -160,7 +160,7 @@ export default function Settings() {
       try {
         const [activityRes, historyRes] = await Promise.all([
           api.get("/profile/activity"),
-          api.get("/analyses"),
+          rootApi.get("/analyses"),
         ])
         setUsageStats({
           analyzed: historyRes.data?.length || activityRes.data?.total_analyzed || 0,

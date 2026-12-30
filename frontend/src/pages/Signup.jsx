@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { useAuth } from "../context/AuthContext"
 import { Link, useNavigate } from "react-router-dom"
-import { Loader2, Mail, Lock, User } from "lucide-react"
+import { Loader2, Mail, Lock, User, AlertCircle } from "lucide-react"
 import { toast } from "react-hot-toast"
 
 import AuthLayout from "../components/AuthLayout"
@@ -27,13 +27,14 @@ function Signup() {
     confirmPassword: "",
   })
   const [loading, setLoading] = useState(false)
+  const [formError, setFormError] = useState("")
   const [errors, setErrors] = useState({})
 
   const validate = () => {
     const next = {}
     if (!formData.fullname.trim()) next.fullname = "Full name is required."
-    if (!formData.email) next.email = "Email is required."
-    else if (!/\S+@\S+\.\S+/.test(formData.email)) next.email = "Enter a valid email address."
+    if (!formData.email.trim()) next.email = "Email is required."
+    else if (!/\S+@\S+\.\S+/.test(formData.email.trim())) next.email = "Enter a valid email address."
     if (!formData.password) next.password = "Password is required."
     else if (formData.password.length < 6) next.password = "Password must be at least 6 characters."
     if (formData.password !== formData.confirmPassword) {
@@ -47,19 +48,25 @@ function Signup() {
     if (errors[e.target.name]) {
       setErrors((prev) => ({ ...prev, [e.target.name]: "" }))
     }
+    if (formError) setFormError("")
   }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    setFormError("")
     const next = validate()
     if (Object.keys(next).length > 0) {
       setErrors(next)
       return
     }
     setLoading(true)
-    const ok = await signup(formData.fullname, formData.email, formData.password)
+    const result = await signup(formData.fullname, formData.email, formData.password)
     setLoading(false)
-    if (ok) navigate("/login")
+    if (result?.ok) {
+      navigate("/login")
+    } else {
+      setFormError(result?.error || "Unable to create account.")
+    }
   }
 
   const handleGithubSignup = () => {
@@ -98,7 +105,17 @@ function Signup() {
         <div className="h-px flex-1 bg-theme-border" />
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-4">
+      {formError && (
+        <div
+          role="alert"
+          className="mb-4 flex items-start gap-2.5 rounded-lg border border-[var(--error-border)] bg-[var(--error-soft)] px-3.5 py-2.5 text-[13px] text-[var(--error)]"
+        >
+          <AlertCircle size={16} className="mt-0.5 shrink-0" />
+          <span>{formError}</span>
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-4" noValidate>
         <InputField
           label="Full name"
           type="text"
