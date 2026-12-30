@@ -10,11 +10,16 @@ const readEnv = (key) => {
   return undefined
 }
 
-export const API_BASE_URL = (
+const _rawApiBase = (
   readEnv("VITE_API_URL") ||
   readEnv("NEXT_PUBLIC_API_URL") ||
-  "http://localhost:8000"
-).replace(/\/+$/, "")
+  ""
+)
+  .replace(/[\r\n\s]+/g, "")
+  .replace(/\/+$/, "")
+
+export const API_BASE_URL =
+  _rawApiBase || (import.meta.env.DEV ? "http://localhost:8000" : "")
 
 export const AUTH_BASE_URL = API_BASE_URL
 

@@ -116,6 +116,7 @@ export default function AnalyticsCharts({
                   stroke={colors.accent}
                   strokeWidth={2}
                   fill="url(#mlTrendFill)"
+                  isAnimationActive={false}
                   activeDot={{ r: 4, fill: colors.accent, strokeWidth: 0 }}
                 />
               </AreaChart>
@@ -157,7 +158,7 @@ export default function AnalyticsCharts({
                   tick={{ fill: colors.text, fontSize: 11 }}
                 />
                 <Tooltip content={<ChartTooltip suffix=" resumes" />} cursor={{ fill: isDark ? "rgba(255,255,255,0.03)" : "rgba(24,24,27,0.03)" }} />
-                <Bar dataKey="value" name="Resumes" radius={[6, 6, 0, 0]}>
+                <Bar dataKey="value" name="Resumes" radius={[6, 6, 0, 0]} isAnimationActive={false}>
                   {scores.map((entry, idx) => (
                     <Cell
                       key={`score-cell-${idx}`}
@@ -203,7 +204,7 @@ export default function AnalyticsCharts({
                     tick={{ fill: colors.text, fontSize: 12 }}
                   />
                   <Tooltip content={<ChartTooltip suffix=" resumes" />} cursor={{ fill: isDark ? "rgba(255,255,255,0.03)" : "rgba(24,24,27,0.03)" }} />
-                  <Bar dataKey="count" name="Matches" fill={colors.accent} radius={[0, 6, 6, 0]} />
+                  <Bar dataKey="count" name="Matches" fill={colors.accent} radius={[0, 6, 6, 0]} isAnimationActive={false} />
                 </BarChart>
               </ResponsiveContainer>
             </div>

@@ -70,13 +70,20 @@ export default function Results() {
   )
   const [loadingReport, setLoadingReport] = useState(false)
   const [loadError, setLoadError] = useState("")
-  const [smartSuggestions, setSmartSuggestions] = useState([])
+  const [smartSuggestions, setSmartSuggestions] = useState(
+    analysisResult && String(analysisResult.id) === String(id) && Array.isArray(analysisResult.ai_suggestions)
+      ? analysisResult.ai_suggestions.slice(0, 3)
+      : []
+  )
   const [improvingIndex, setImprovingIndex] = useState(-1)
   const [coverLetter, setCoverLetter] = useState("")
   const [coverLoading, setCoverLoading] = useState(false)
   const [coverTone, setCoverTone] = useState("formal")
   const [coverParagraphs, setCoverParagraphs] = useState(4)
-  const [selectedRole, setSelectedRole] = useState("Software Engineer")
+  const [selectedRole, setSelectedRole] = useState(
+    (analysisResult && String(analysisResult.id) === String(id) && analysisResult.job_role) ||
+      "Software Engineer"
+  )
   const [recalcLoading, setRecalcLoading] = useState(false)
   const [interviewQuestions, setInterviewQuestions] = useState(null)
   const [interviewLoading, setInterviewLoading] = useState(false)
