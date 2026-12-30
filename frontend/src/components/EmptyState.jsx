@@ -1,30 +1,22 @@
-import React from 'react'
-import { motion } from 'framer-motion'
-import { Search, Inbox, Sparkles } from 'lucide-react'
+import React from "react"
+import { Inbox } from "lucide-react"
 
-export default function EmptyState({ title, description, icon: Icon = Inbox }) {
+export default function EmptyState({
+  title = "No records yet",
+  description = "Upload a resume to start generating insights.",
+  icon: Icon = Inbox,
+  action,
+}) {
   return (
-    <motion.div 
-      initial={{ opacity: 0, scale: 0.95 }}
-      animate={{ opacity: 1, scale: 1 }}
-      className="flex flex-col items-center justify-center py-12 px-6 text-center space-y-4"
-    >
-      <div className="w-16 h-16 rounded-2xl bg-theme-bg border border-theme-border flex items-center justify-center text-theme-textSecondary/30 shadow-sm relative overflow-hidden group">
-        <Icon size={28} className="relative z-10 group-hover:text-theme-accent transition-colors duration-500" />
-        <div className="absolute inset-0 bg-theme-accent/5 opacity-0 group-hover:opacity-100 transition-opacity" />
+    <div className="flex flex-col items-center justify-center py-12 px-6 text-center">
+      <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-lg border border-theme-border bg-theme-surfaceMuted text-theme-textSecondary">
+        <Icon size={20} strokeWidth={1.75} />
       </div>
-      <div className="space-y-1">
-        <h3 className="text-[14px] font-black text-theme-text uppercase tracking-widest leading-none">
-          {title || "No Neural Data Found"}
-        </h3>
-        <p className="text-[12px] text-theme-textSecondary max-w-[240px] leading-relaxed font-medium opacity-60">
-          {description || "The intelligence engine is currently waiting for new ingestion parameters."}
-        </p>
-      </div>
-      <button className="linear-btn-secondary px-4 py-1.5 text-[11px] font-black uppercase tracking-[0.2em] flex items-center gap-2 group">
-        <Sparkles size={12} className="text-theme-accent" />
-        <span>Initiate Sync</span>
-      </button>
-    </motion.div>
+      <h3 className="text-[14px] font-semibold text-theme-text">{title}</h3>
+      <p className="mt-1 max-w-sm text-[13px] text-theme-textSecondary leading-relaxed">
+        {description}
+      </p>
+      {action && <div className="mt-5">{action}</div>}
+    </div>
   )
 }

@@ -1,7 +1,8 @@
 import { Routes, Route, Navigate, useLocation } from "react-router-dom"
 import { Toaster } from "react-hot-toast"
-import { AnimatePresence, motion } from "framer-motion"
+import { AnimatePresence } from "framer-motion"
 import { useEffect, useState } from "react"
+import { Loader2 } from "lucide-react"
 import { AuthProvider, useAuth } from "./context/AuthContext"
 import { DashboardProvider } from "./context/DashboardContext"
 import { AnalysisProvider } from "./context/AnalysisContext"
@@ -15,8 +16,15 @@ import Login from "./pages/Login"
 import Signup from "./pages/Signup"
 import Dashboard from "./pages/Dashboard"
 import Analyzer from "./pages/Analyzer"
+import MyResumesPage from "./pages/MyResumesPage"
 import History from "./pages/History"
 import Results from "./pages/Results"
+import Analytics from "./pages/Analytics"
+import Assistant from "./pages/Assistant"
+import CoverLetter from "./pages/CoverLetter"
+import SearchResults from "./pages/SearchResults"
+import CandidateMatching from "./pages/CandidateMatching"
+import Pipelines from "./pages/Pipelines"
 import Settings from "./pages/Settings"
 import OAuthSuccess from "./pages/OAuthSuccess"
 import ForgotPassword from "./pages/ForgotPassword"
@@ -28,37 +36,70 @@ function ProtectedRoute({ children }) {
 
   if (loading) {
     return (
-      <div style={{ height:"100vh", width:"100vw", display:"flex", alignItems:"center", justifyContent:"center", background:"var(--bg)" }}>
-        <motion.div
-          animate={{ scale:[1,1.2,1], opacity:[.5,1,.5] }}
-          transition={{ repeat:Infinity, duration:1.5 }}
-          style={{ width:48, height:48, background:"var(--accent)", borderRadius:"50%", boxShadow:"0 0 32px rgba(99,102,241,.4)" }}
-        />
+      <div className="flex h-screen w-screen items-center justify-center bg-theme-bg">
+        <div className="flex items-center gap-2.5 text-[13px] font-medium text-theme-textSecondary">
+          <Loader2 size={18} className="animate-spin text-theme-accent" />
+          Loading workspace...
+        </div>
       </div>
     )
   }
 
-  if (!user) return <Navigate to="/login" />
+  if (!user) return <Navigate to="/login" replace />
   return children
 }
 
 function Layout() {
   const location = useLocation()
   const [cmdOpen, setCmdOpen] = useState(false)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem("sidebar_collapsed") === "true"
+    } catch {
+      return false
+    }
+  })
+  const [notifications, setNotifications] = useState([
+    {
+      id: 1,
+      type: "success",
+      title: "Workspace ready",
+      message: "Your resume intelligence workspace is connected and ready for analysis.",
+      time: "Just now",
+    },
+    {
+      id: 2,
+      type: "info",
+      title: "Quick shortcut",
+      message: "Press Ctrl+K or Cmd+K anytime to jump to pages, resumes, or actions.",
+      time: "Tip",
+    },
+  ])
 
-  const notifications = [
-    { id:1, message:"Welcome to HireSense AI!" },
-    { id:2, message:"Engine successfully calibrated." },
-  ]
+  const handleToggleCollapse = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem("sidebar_collapsed", String(next))
+      } catch {
+        // ignore storage failures
+      }
+      return next
+    })
+  }
 
-  // Global keyboard shortcut: "/" or Cmd+K
+  // Global keyboard shortcut: Cmd/Ctrl + K or "/"
   useEffect(() => {
     const handler = (e) => {
-      if (e.key === "/" && e.target.tagName !== "INPUT" && e.target.tagName !== "TEXTAREA") {
-        e.preventDefault(); setCmdOpen(true)
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
-        e.preventDefault(); setCmdOpen(true)
+      const tag = e.target?.tagName
+      const isEditable = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.target?.isContentEditable
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault()
+        setCmdOpen((prev) => !prev)
+      } else if (e.key === "/" && !isEditable) {
+        e.preventDefault()
+        setCmdOpen(true)
       }
     }
     window.addEventListener("keydown", handler)
@@ -66,63 +107,47 @@ function Layout() {
   }, [])
 
   return (
-    <div style={{ display:"flex", height:"100vh", width:"100%", background:"var(--bg)", overflow:"hidden", position:"relative" }}>
-      <motion.div
-        aria-hidden
-        style={{
-          position:"absolute",
-          top:"-14%",
-          right:"-8%",
-          width:"42%",
-          height:"42%",
-          background:"radial-gradient(circle, rgba(124, 58, 237, 0.18) 0%, rgba(99, 102, 241, 0.05) 56%, transparent 74%)",
-          borderRadius:"50%",
-          filter:"blur(78px)",
-          pointerEvents:"none",
-          zIndex:0,
-        }}
-        animate={{ x: [0, 18, -10, 0], y: [0, -12, 8, 0], scale: [1, 1.06, 0.98, 1] }}
-        transition={{ duration: 28, repeat: Infinity, ease: "easeInOut" }}
-      />
-      <motion.div
-        aria-hidden
-        style={{
-          position:"absolute",
-          bottom:"-16%",
-          left:"-10%",
-          width:"40%",
-          height:"40%",
-          background:"radial-gradient(circle, rgba(56, 189, 248, 0.16) 0%, rgba(79, 70, 229, 0.05) 58%, transparent 76%)",
-          borderRadius:"50%",
-          filter:"blur(80px)",
-          pointerEvents:"none",
-          zIndex:0,
-        }}
-        animate={{ x: [0, -14, 12, 0], y: [0, 10, -8, 0], scale: [1, 0.95, 1.04, 1] }}
-        transition={{ duration: 30, repeat: Infinity, ease: "easeInOut" }}
-      />
-
+    <div className="flex h-screen w-full overflow-hidden bg-theme-bg text-theme-text">
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
-      <Sidebar onCommandPalette={() => setCmdOpen(true)} />
 
-      <div style={{ flex:1, display:"flex", flexDirection:"column", minWidth:0, height:"100%", overflow:"hidden", position:"relative", zIndex:10 }}>
-        <Header notifications={notifications} onCommandPalette={() => setCmdOpen(true)} />
-        <main style={{ flex:1, overflowY:"auto", width:"100%" }}>
+      <Sidebar
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={handleToggleCollapse}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+      />
+
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <Header
+          notifications={notifications}
+          onDismissNotifications={() => setNotifications([])}
+          onCommandPalette={() => setCmdOpen(true)}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
+        />
+        <main className="flex-1 overflow-y-auto overflow-x-hidden">
           <AnimatePresence mode="wait">
             <Routes location={location} key={location.pathname}>
               <Route path="dashboard" element={<PageTransition><Dashboard /></PageTransition>} />
-              <Route path="analyzer"  element={<PageTransition><Analyzer /></PageTransition>} />
+              <Route path="analyzer" element={<PageTransition><Analyzer /></PageTransition>} />
+              <Route path="resumes" element={<PageTransition><MyResumesPage /></PageTransition>} />
               <Route path="results/:id" element={<PageTransition><Results /></PageTransition>} />
               <Route path="results" element={<Navigate to="/history" replace />} />
-              <Route path="history"   element={<PageTransition><History /></PageTransition>} />
-              <Route path="profile"   element={<PageTransition><Profile /></PageTransition>} />
+              <Route path="history" element={<PageTransition><History /></PageTransition>} />
+              <Route path="analytics" element={<PageTransition><Analytics /></PageTransition>} />
+              <Route path="assistant" element={<PageTransition><Assistant /></PageTransition>} />
+              <Route path="cover-letter" element={<PageTransition><CoverLetter /></PageTransition>} />
+              <Route path="search" element={<PageTransition><SearchResults /></PageTransition>} />
+              <Route path="matching" element={<PageTransition><CandidateMatching /></PageTransition>} />
+              <Route path="pipelines" element={<PageTransition><Pipelines /></PageTransition>} />
+              <Route path="profile" element={<PageTransition><Profile /></PageTransition>} />
               <Route path="preferences" element={<PageTransition><Settings /></PageTransition>} />
-              <Route path="settings"  element={<PageTransition><Settings /></PageTransition>} />
+              <Route path="settings" element={<PageTransition><Settings /></PageTransition>} />
               <Route path="*" element={<Navigate to="/dashboard" replace />} />
             </Routes>
           </AnimatePresence>
         </main>
       </div>
+
       <FloatingChatbot />
     </div>
   )
@@ -133,14 +158,27 @@ function App() {
     <AuthProvider>
       <DashboardProvider>
         <AnalysisProvider>
-          <Toaster 
-            position="top-right" 
-            containerStyle={{ zIndex: 1200, top: 16, right: 16 }}
-            toastOptions={{ 
-              className: '!border-theme-border !text-theme-text !bg-theme-surface !shadow-lg',
-              duration: 4000,
-              style: { maxWidth: "320px", marginTop: "20px", marginRight: "20px", borderRadius: "12px" }
-            }} 
+          <Toaster
+            position="top-right"
+            containerStyle={{ zIndex: 1300, top: 16, right: 16 }}
+            toastOptions={{
+              duration: 3500,
+              style: {
+                background: "var(--surface)",
+                color: "var(--text)",
+                border: "1px solid var(--border)",
+                borderRadius: "10px",
+                fontSize: "13px",
+                boxShadow: "var(--shadow-md)",
+                padding: "10px 14px",
+              },
+              success: {
+                iconTheme: { primary: "var(--success)", secondary: "#FFFFFF" },
+              },
+              error: {
+                iconTheme: { primary: "var(--error)", secondary: "#FFFFFF" },
+              },
+            }}
           />
           <Routes>
             <Route path="/" element={<Navigate to="/dashboard" replace />} />

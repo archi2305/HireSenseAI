@@ -1,21 +1,44 @@
 import { useEffect, useMemo, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
-import { ArrowRight, Briefcase, Search } from "lucide-react"
+import { ArrowRight, FileText, Search, Upload, Trash2 } from "lucide-react"
 import toast from "react-hot-toast"
+import axios from "axios"
 import { ResponsiveContainer, LineChart, Line, XAxis, YAxis, Tooltip, CartesianGrid } from "recharts"
 import { useAnalysis } from "../context/AnalysisContext"
+import { useTheme } from "../context/ThemeContext"
 import { fetchAnalysesHistory } from "../services/analysisService"
+import { API_BASE_URL } from "../services/api"
+import ConfirmModal from "../components/ConfirmModal"
+import EmptyState from "../components/EmptyState"
+
+function scoreBadge(score) {
+  if (score >= 80) return "badge-success"
+  if (score >= 60) return "badge-warning"
+  return "badge-error"
+}
+
+function formatDate(value) {
+  if (!value) return "—"
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) return String(value)
+  return parsed.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
+}
 
 function History() {
   const navigate = useNavigate()
+  const { theme } = useTheme()
+  const isDark = theme === "dark"
   const [searchParams] = useSearchParams()
   const initialQuery = searchParams.get("q") || ""
   const { setHistory } = useAnalysis()
+
   const [analyses, setAnalyses] = useState([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState(initialQuery)
   const [compareA, setCompareA] = useState("")
   const [compareB, setCompareB] = useState("")
+  const [deleteTarget, setDeleteTarget] = useState(null)
+  const [deleting, setDeleting] = useState(false)
 
   useEffect(() => {
     setSearch(initialQuery)
@@ -25,11 +48,12 @@ function History() {
     const fetchHistory = async () => {
       try {
         const records = await fetchAnalysesHistory()
-        setAnalyses(records || [])
-        setHistory(records || [])
+        const safe = Array.isArray(records) ? records : []
+        setAnalyses(safe)
+        setHistory(safe)
       } catch (error) {
         console.error("Failed to fetch history API", error)
-        toast.error("Unable to fetch previous analyses")
+        toast.error("Unable to fetch analysis history.")
       } finally {
         setLoading(false)
       }
@@ -49,12 +73,11 @@ function History() {
 
   const trendData = useMemo(
     () =>
-      [...analyses]
-        .reverse()
-        .map((item, idx) => ({
-          name: `Run ${idx + 1}`,
-          score: Number(item.ats_score || 0),
-        })),
+      [...analyses].reverse().map((item, idx) => ({
+        name: `#${idx + 1}`,
+        resume: item.resume_name,
+        score: Number(item.ats_score || 0),
+      })),
     [analyses]
   )
 
@@ -66,139 +89,246 @@ function History() {
     return { first, second, delta }
   }, [analyses, compareA, compareB])
 
+  const handleDelete = async () => {
+    if (!deleteTarget) return
+    setDeleting(true)
+    try {
+      await axios.delete(`${API_BASE_URL}/candidate/${deleteTarget.id}`)
+      const next = analyses.filter((item) => item.id !== deleteTarget.id)
+      setAnalyses(next)
+      setHistory(next)
+      setDeleteTarget(null)
+      toast.success("Analysis removed.")
+    } catch {
+      toast.error("Failed to delete analysis.")
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   return (
-    <div style={{ padding: "32px 40px", maxWidth: 1280, margin: "0 auto", display: "grid", gap: 18 }}>
-      <div className="card" style={{ padding: 24, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+    <div className="mx-auto max-w-[1360px] space-y-6 p-4 sm:p-6 lg:p-8">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p style={{ fontSize: 11, fontWeight: 800, color: "var(--accent)", textTransform: "uppercase", letterSpacing: ".08em", marginBottom: 6 }}>
-            History
+          <p className="page-eyebrow">History</p>
+          <h2 className="page-title mt-1">Analysis History</h2>
+          <p className="page-subtitle mt-1">
+            Review past ATS score reports, track progression, and compare revisions.
           </p>
-          <h1 style={{ margin: 0, fontSize: 30, fontWeight: 900 }}>Previous Analyses</h1>
         </div>
-        <div style={{ position: "relative", minWidth: 280 }}>
-          <Search size={14} style={{ position: "absolute", left: 10, top: "50%", transform: "translateY(-50%)", color: "var(--text-2)" }} />
-          <input
-            className="input"
-            style={{ paddingLeft: 32 }}
-            placeholder="Search history..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative min-w-[230px]">
+            <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-theme-textSecondary" />
+            <input
+              className="input pl-9"
+              placeholder="Search resumes or roles..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+          <button type="button" onClick={() => navigate("/analyzer")} className="btn btn-primary">
+            <Upload size={15} />
+            New Analysis
+          </button>
         </div>
       </div>
 
-      <div className="card" style={{ padding: 16 }}>
-        <p style={{ margin: "0 0 10px", fontWeight: 800 }}>Score trend</p>
-        {trendData.length === 0 ? (
-          <p style={{ margin: 0, color: "var(--text-2)", fontSize: 13 }}>Not enough data to plot trend.</p>
+      {/* Score Trend + Compare */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <div className="card p-5 lg:col-span-2">
+          <h3 className="text-[14px] font-semibold text-theme-text">ATS Score Trend</h3>
+          <p className="text-[12px] text-theme-textSecondary mb-4">Chronological progression across analyses</p>
+          {trendData.length === 0 ? (
+            <EmptyState
+              title="Not enough data to plot"
+              description="Analyze resumes to visualize your ATS score trend."
+            />
+          ) : (
+            <div style={{ height: 220 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={trendData} margin={{ top: 8, right: 12, left: -20, bottom: 0 }}>
+                  <CartesianGrid vertical={false} strokeDasharray="3 3" stroke={isDark ? "#2E2E38" : "#E4E4E7"} />
+                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: isDark ? "#A1A1AA" : "#71717A", fontSize: 11 }} />
+                  <YAxis domain={[0, 100]} axisLine={false} tickLine={false} tick={{ fill: isDark ? "#A1A1AA" : "#71717A", fontSize: 11 }} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: isDark ? "#1C1C22" : "#FFFFFF",
+                      borderColor: isDark ? "#2E2E38" : "#E4E4E7",
+                      borderRadius: "8px",
+                      fontSize: "12px",
+                    }}
+                    formatter={(val) => [`${val}%`, "ATS Score"]}
+                  />
+                  <Line type="monotone" dataKey="score" stroke="#9575CD" strokeWidth={2.5} dot={{ r: 3, fill: "#9575CD" }} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </div>
+
+        <div className="card p-5 flex flex-col">
+          <h3 className="text-[14px] font-semibold text-theme-text">Compare Revisions</h3>
+          <p className="text-[12px] text-theme-textSecondary mb-4">
+            Check score change between two analyses
+          </p>
+          <div className="space-y-3">
+            <div>
+              <label className="label">Baseline resume</label>
+              <select className="input" value={compareA} onChange={(e) => setCompareA(e.target.value)}>
+                <option value="">Select baseline</option>
+                {analyses.map((item) => (
+                  <option key={`old-${item.id}`} value={item.id}>
+                    #{item.id} · {item.resume_name} ({item.ats_score}%)
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="label">Updated resume</label>
+              <select className="input" value={compareB} onChange={(e) => setCompareB(e.target.value)}>
+                <option value="">Select updated</option>
+                {analyses.map((item) => (
+                  <option key={`new-${item.id}`} value={item.id}>
+                    #{item.id} · {item.resume_name} ({item.ats_score}%)
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {compareResult ? (
+            <div className="mt-4 rounded-lg border border-theme-border bg-theme-bg p-3.5">
+              <p className="text-[12px] text-theme-textSecondary">Score difference</p>
+              <div className="mt-1 flex items-baseline gap-2">
+                <span className="text-[13px] font-medium text-theme-text tabular-nums">
+                  {compareResult.first.ats_score}% → {compareResult.second.ats_score}%
+                </span>
+                <span
+                  className={`badge tabular-nums ${
+                    compareResult.delta > 0
+                      ? "badge-success"
+                      : compareResult.delta < 0
+                      ? "badge-error"
+                      : ""
+                  }`}
+                >
+                  {compareResult.delta >= 0 ? "+" : ""}
+                  {compareResult.delta.toFixed(0)} pts
+                </span>
+              </div>
+            </div>
+          ) : (
+            <p className="mt-4 text-[12px] text-theme-textSecondary">
+              Select two analyses above to compare their ATS scores.
+            </p>
+          )}
+        </div>
+      </div>
+
+      {/* Table */}
+      <div className="card overflow-hidden">
+        <div className="flex items-center justify-between border-b border-theme-border px-5 py-4">
+          <h3 className="text-[14px] font-semibold text-theme-text">
+            All Analyses ({filteredAnalyses.length})
+          </h3>
+        </div>
+
+        {loading ? (
+          <div className="p-5 space-y-3">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="skeleton h-10 w-full" />
+            ))}
+          </div>
+        ) : filteredAnalyses.length === 0 ? (
+          <EmptyState
+            icon={FileText}
+            title={search ? "No matching analyses" : "No analysis history yet"}
+            description={
+              search
+                ? `No records matched “${search}”.`
+                : "Upload your first resume to begin tracking analysis reports."
+            }
+            action={
+              !search && (
+                <button type="button" onClick={() => navigate("/analyzer")} className="btn btn-primary">
+                  <Upload size={14} />
+                  Upload Resume
+                </button>
+              )
+            }
+          />
         ) : (
-          <div style={{ height: 220 }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={trendData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                <XAxis dataKey="name" stroke="var(--text-2)" />
-                <YAxis stroke="var(--text-2)" />
-                <Tooltip />
-                <Line dataKey="score" stroke="var(--accent)" strokeWidth={3} dot={false} />
-              </LineChart>
-            </ResponsiveContainer>
+          <div className="overflow-x-auto">
+            <table className="saas-table">
+              <thead>
+                <tr>
+                  <th>Resume</th>
+                  <th>Target Role</th>
+                  <th>ATS Score</th>
+                  <th>Date</th>
+                  <th className="text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredAnalyses.map((item) => {
+                  const score = Number(item.ats_score ?? 0)
+                  return (
+                    <tr key={item.id}>
+                      <td>
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <FileText size={15} className="text-theme-accent shrink-0" />
+                          <span className="font-medium truncate max-w-[260px]">
+                            {item.resume_name || "Untitled Resume"}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="text-theme-textSecondary">{item.job_role || "General"}</td>
+                      <td>
+                        <span className={`badge tabular-nums ${scoreBadge(score)}`}>{score}%</span>
+                      </td>
+                      <td className="text-theme-textSecondary whitespace-nowrap">
+                        {formatDate(item.date || item.created_at)}
+                      </td>
+                      <td className="text-right">
+                        <div className="inline-flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/results/${item.id}`)}
+                            className="btn btn-secondary px-3 py-1.5 text-[12px]"
+                          >
+                            Open
+                            <ArrowRight size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(item)}
+                            aria-label={`Delete ${item.resume_name}`}
+                            className="btn btn-ghost px-2 py-1.5 text-theme-textSecondary hover:text-[var(--error)]"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </div>
 
-      <div className="card" style={{ padding: 16 }}>
-        <p style={{ margin: "0 0 10px", fontWeight: 800 }}>Compare old vs new resume</p>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
-          <select className="input" value={compareA} onChange={(e) => setCompareA(e.target.value)}>
-            <option value="">Select older analysis</option>
-            {analyses.map((item) => (
-              <option key={`old-${item.id}`} value={item.id}>
-                #{item.id} · {item.resume_name}
-              </option>
-            ))}
-          </select>
-          <select className="input" value={compareB} onChange={(e) => setCompareB(e.target.value)}>
-            <option value="">Select newer analysis</option>
-            {analyses.map((item) => (
-              <option key={`new-${item.id}`} value={item.id}>
-                #{item.id} · {item.resume_name}
-              </option>
-            ))}
-          </select>
-        </div>
-        {compareResult ? (
-          <p style={{ margin: "10px 0 0", fontSize: 13, color: compareResult.delta >= 0 ? "var(--success)" : "var(--error)" }}>
-            Score change: {compareResult.first.ats_score}% → {compareResult.second.ats_score}% ({compareResult.delta >= 0 ? "+" : ""}
-            {compareResult.delta.toFixed(1)}%)
-          </p>
-        ) : null}
-      </div>
-
-      <div className="card" style={{ padding: 16 }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-          <p style={{ margin: 0, fontWeight: 800 }}>Resume analysis history</p>
-          <button className="btn btn-secondary" onClick={() => navigate("/analyzer")}>
-            Upload Resume
-          </button>
-        </div>
-
-        <div style={{ overflowX: "auto" }}>
-          <table style={{ width: "100%", borderCollapse: "collapse" }}>
-            <thead>
-              <tr style={{ borderBottom: "1px solid var(--border)" }}>
-                {["Candidate", "Role", "ATS", "Date", ""].map((header) => (
-                  <th
-                    key={header}
-                    style={{
-                      textAlign: header ? "left" : "right",
-                      padding: "10px 12px",
-                      color: "var(--text-2)",
-                      fontSize: 10,
-                      textTransform: "uppercase",
-                      letterSpacing: ".08em",
-                    }}
-                  >
-                    {header}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {!loading && filteredAnalyses.length === 0 && (
-                <tr>
-                  <td colSpan={5} style={{ padding: 18, color: "var(--text-2)", fontSize: 13 }}>
-                    No data yet. Upload your first resume.
-                  </td>
-                </tr>
-              )}
-
-              {filteredAnalyses.map((item) => (
-                <tr key={item.id} style={{ borderBottom: "1px solid var(--border)" }}>
-                  <td style={{ padding: "12px 12px", fontSize: 13, fontWeight: 600 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <Briefcase size={14} style={{ color: "var(--accent)" }} />
-                      {item.resume_name || "Unknown Resume"}
-                    </div>
-                  </td>
-                  <td style={{ padding: "12px 12px", fontSize: 13 }}>{item.job_role || "N/A"}</td>
-                  <td style={{ padding: "12px 12px", fontSize: 13 }}>{item.ats_score ?? 0}%</td>
-                  <td style={{ padding: "12px 12px", fontSize: 13 }}>{item.date || "N/A"}</td>
-                  <td style={{ padding: "12px 12px", textAlign: "right" }}>
-                    <button
-                      className="btn btn-secondary"
-                      style={{ padding: "6px 12px" }}
-                      onClick={() => navigate(`/results/${item.id}`)}
-                    >
-                      Open
-                      <ArrowRight size={12} />
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <ConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Delete analysis"
+        description={`Remove “${deleteTarget?.resume_name || "this record"}” permanently from your history?`}
+        confirmLabel="Delete"
+        variant="danger"
+        loading={deleting}
+        onConfirm={handleDelete}
+        onClose={() => setDeleteTarget(null)}
+      />
     </div>
   )
 }

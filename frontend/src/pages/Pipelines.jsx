@@ -1,18 +1,19 @@
 import { useEffect, useState } from "react"
+import { useNavigate } from "react-router-dom"
 import axios from "axios"
-import { Workflow } from "lucide-react"
+import { Workflow, ArrowRight } from "lucide-react"
 import EmptyState from "../components/EmptyState"
-
-const API_BASE_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000"
+import { API_BASE_URL } from "../services/api"
 
 const getPipelineStatus = (score) => {
   const numeric = Number(score || 0)
-  if (numeric >= 80) return "completed"
-  if (numeric >= 50) return "processing"
-  return "queued"
+  if (numeric >= 80) return { label: "Shortlisted", cls: "badge-success" }
+  if (numeric >= 50) return { label: "In review", cls: "badge-warning" }
+  return { label: "Needs review", cls: "badge-error" }
 }
 
 export default function Pipelines() {
+  const navigate = useNavigate()
   const [pipelines, setPipelines] = useState([])
   const [loading, setLoading] = useState(true)
 
@@ -21,7 +22,7 @@ export default function Pipelines() {
       setLoading(true)
       try {
         const response = await axios.get(`${API_BASE_URL}/candidates`)
-        const normalized = (response.data || []).map((item) => ({
+        const normalized = (Array.isArray(response.data) ? response.data : []).map((item) => ({
           id: item.id,
           name: item.name,
           role: item.role,
@@ -29,7 +30,7 @@ export default function Pipelines() {
           status: getPipelineStatus(item.ats_score),
         }))
         setPipelines(normalized)
-      } catch (error) {
+      } catch {
         setPipelines([])
       } finally {
         setLoading(false)
@@ -39,44 +40,61 @@ export default function Pipelines() {
   }, [])
 
   return (
-    <div style={{ padding: "32px 40px", maxWidth: 1200, margin: "0 auto", display: "grid", gap: 20 }}>
-      <div className="card" style={{ padding: 24 }}>
-        <p style={{ fontSize: 11, fontWeight: 800, color: "var(--accent)", textTransform: "uppercase", letterSpacing: ".09em", marginBottom: 8 }}>
-          Pipelines
-        </p>
-        <h1 style={{ margin: 0, fontSize: 30, fontWeight: 900 }}>Active Processing Pipelines</h1>
+    <div className="mx-auto max-w-[1280px] space-y-6 p-4 sm:p-6 lg:p-8">
+      <div>
+        <p className="page-eyebrow">Workspace</p>
+        <h2 className="page-title mt-1">Candidate Pipelines</h2>
+        <p className="page-subtitle mt-1">Review resume status grouped by ATS score threshold.</p>
       </div>
 
-      <div className="card" style={{ padding: 18 }}>
+      <div className="card overflow-hidden">
         {loading ? (
-          <p style={{ margin: 0, color: "var(--text-2)" }}>Loading pipelines...</p>
+          <div className="p-5 space-y-3">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="skeleton h-10 w-full" />
+            ))}
+          </div>
         ) : pipelines.length === 0 ? (
           <EmptyState
-            title="No pipelines yet"
-            description="No data yet. Upload your first resume."
             icon={Workflow}
+            title="No pipeline records yet"
+            description="Upload resumes in the Analyzer to populate candidate pipelines."
           />
         ) : (
-          <table style={{ width: "100%", borderCollapse: "collapse" }}>
-            <thead>
-              <tr style={{ borderBottom: "1px solid var(--border)" }}>
-                <th style={{ textAlign: "left", padding: "10px 12px" }}>Candidate</th>
-                <th style={{ textAlign: "left", padding: "10px 12px" }}>Role</th>
-                <th style={{ textAlign: "left", padding: "10px 12px" }}>ATS</th>
-                <th style={{ textAlign: "left", padding: "10px 12px" }}>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pipelines.map((item) => (
-                <tr key={item.id} style={{ borderBottom: "1px solid var(--border)" }}>
-                  <td style={{ padding: "12px" }}>{item.name || "Unknown Candidate"}</td>
-                  <td style={{ padding: "12px" }}>{item.role || "N/A"}</td>
-                  <td style={{ padding: "12px" }}>{item.score ?? 0}%</td>
-                  <td style={{ padding: "12px", textTransform: "capitalize" }}>{item.status}</td>
+          <div className="overflow-x-auto">
+            <table className="saas-table">
+              <thead>
+                <tr>
+                  <th>Candidate</th>
+                  <th>Role</th>
+                  <th>ATS Score</th>
+                  <th>Stage</th>
+                  <th className="text-right">Report</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {pipelines.map((item) => (
+                  <tr key={item.id}>
+                    <td className="font-medium">{item.name || "Untitled"}</td>
+                    <td className="text-theme-textSecondary">{item.role || "General"}</td>
+                    <td className="tabular-nums">{item.score ?? 0}%</td>
+                    <td>
+                      <span className={`badge ${item.status.cls}`}>{item.status.label}</span>
+                    </td>
+                    <td className="text-right">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/results/${item.id}`)}
+                        className="btn btn-secondary px-3 py-1.5 text-[12px]"
+                      >
+                        Open <ArrowRight size={12} />
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </div>

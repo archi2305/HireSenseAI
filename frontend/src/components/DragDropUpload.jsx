@@ -1,19 +1,18 @@
-import { useCallback } from "react"
+import { useCallback, useState } from "react"
 import { Upload } from "lucide-react"
 
 function DragDropUpload({ onFileSelected }) {
+  const [dragging, setDragging] = useState(false)
+
   const handleDrop = useCallback(
     (event) => {
       event.preventDefault()
+      setDragging(false)
       const file = event.dataTransfer.files?.[0]
       if (file && onFileSelected) onFileSelected(file)
     },
-    [onFileSelected],
+    [onFileSelected]
   )
-
-  const handleDragOver = (event) => {
-    event.preventDefault()
-  }
 
   const handleChange = (event) => {
     const file = event.target.files?.[0]
@@ -23,15 +22,21 @@ function DragDropUpload({ onFileSelected }) {
   return (
     <div
       onDrop={handleDrop}
-      onDragOver={handleDragOver}
-      className="border-2 border-dashed border-pastelBlue/70 rounded-xl p-8 flex flex-col items-center justify-center text-center bg-pastelBlue/10 hover:bg-pastelBlue/20 transition-all duration-200 cursor-pointer"
+      onDragOver={(e) => {
+        e.preventDefault()
+        setDragging(true)
+      }}
+      onDragLeave={() => setDragging(false)}
+      className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-8 text-center transition-colors ${
+        dragging
+          ? "border-theme-accent bg-theme-accentSoft"
+          : "border-theme-border bg-theme-bg hover:border-theme-accent"
+      }`}
     >
-      <Upload className="w-8 h-8 text-pastelBlue mb-3" />
-      <p className="text-sm text-slate-700 mb-1">
-        Drag &amp; drop your resume here
-      </p>
-      <p className="text-xs text-slate-500 mb-3">
-        or click to browse files (PDF, DOC, DOCX)
+      <Upload className="mb-3 h-7 w-7 text-theme-accent" />
+      <p className="text-[13px] font-medium text-theme-text">Drag and drop your resume here</p>
+      <p className="mt-1 mb-4 text-[12px] text-theme-textSecondary">
+        PDF or DOCX up to 10 MB
       </p>
       <input
         type="file"
@@ -40,10 +45,7 @@ function DragDropUpload({ onFileSelected }) {
         className="hidden"
         id="resume-input"
       />
-      <label
-        htmlFor="resume-input"
-        className="text-xs font-medium text-white bg-pastelBlue px-3 py-1 rounded-full shadow-sm hover:shadow-md transition-all duration-200"
-      >
+      <label htmlFor="resume-input" className="btn btn-primary cursor-pointer">
         Choose File
       </label>
     </div>
@@ -51,4 +53,3 @@ function DragDropUpload({ onFileSelected }) {
 }
 
 export default DragDropUpload
-

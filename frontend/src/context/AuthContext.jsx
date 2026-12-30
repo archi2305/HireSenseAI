@@ -48,7 +48,6 @@ export const AuthProvider = ({ children }) => {
   };
 
   const login = async (email, password) => {
-    console.log("[auth] API:", `${API_BASE_URL}/api/auth/login`);
     try {
       const response = await api.post("/auth/login", { email, password });
       const { access_token } = response.data;
@@ -57,22 +56,10 @@ export const AuthProvider = ({ children }) => {
       localStorage.setItem("token", access_token);
       localStorage.setItem("isAuthenticated", "true");
       await checkUser();
-      toast.success("Logged in successfully!", {
-        style: {
-          background: "#f0fdf4",
-          color: "#166534",
-          border: "1px solid #bbf7d0"
-        }
-      });
+      toast.success("Signed in successfully.");
       return true;
     } catch (error) {
-      toast.error(error?.userMessage || error.response?.data?.detail || "Auth failed", {
-        style: {
-          background: "#fef2f2",
-          color: "#991b1b",
-          border: "1px solid #fecaca"
-        }
-      });
+      toast.error(error?.userMessage || error.response?.data?.detail || "Invalid email or password.");
       return false;
     }
   };
@@ -83,34 +70,23 @@ export const AuthProvider = ({ children }) => {
     localStorage.setItem("token", token);
     localStorage.setItem("isAuthenticated", "true");
     await checkUser();
-    toast.success("Successfully logged in via Social Account!", {
-      style: { background: "#f0fdf4", color: "#166534", border: "1px solid #bbf7d0" }
-    });
+    toast.success("Signed in successfully.");
     return true;
   };
 
   const signup = async (fullname, email, password) => {
-    console.log("[auth] API:", `${API_BASE_URL}/api/auth/signup`);
     try {
       await api.post("/auth/signup", { fullname, email, password });
-      toast.success("Account created successfully! Please log in.", {
-        style: {
-          background: "#f0fdf4",
-          color: "#166534",
-          border: "1px solid #bbf7d0"
-        }
-      });
+      toast.success("Account created. You can now sign in.");
       return true;
     } catch (error) {
-      toast.error(error?.userMessage || error.response?.data?.detail || "Auth failed", {
-        style: {
-          background: "#fef2f2",
-          color: "#991b1b",
-          border: "1px solid #fecaca"
-        }
-      });
+      toast.error(error?.userMessage || error.response?.data?.detail || "Unable to create account.");
       return false;
     }
+  };
+
+  const refreshUser = async () => {
+    await checkUser();
   };
 
   const logout = () => {
@@ -119,16 +95,11 @@ export const AuthProvider = ({ children }) => {
     localStorage.removeItem("user");
     sessionStorage.removeItem("user");
     setUser(null);
-    toast.success("Logged out successfully", {
-      style: {
-        background: "#f0fdf0",
-        color: "#166534"
-      }
-    });
+    toast.success("Signed out.");
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, signup, logout, loginWithToken }}>
+    <AuthContext.Provider value={{ user, loading, login, signup, logout, loginWithToken, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

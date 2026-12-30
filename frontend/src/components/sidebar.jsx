@@ -1,136 +1,351 @@
-import React from "react"
-import { LayoutDashboard, FileText, History, Settings, User, BrainCircuit, BriefcaseBusiness } from "lucide-react"
-import { Link, useLocation } from "react-router-dom"
-import { motion } from "framer-motion"
+import React, { useEffect, useRef, useState } from "react"
+import {
+  LayoutDashboard,
+  FileSearch,
+  FolderOpen,
+  History,
+  BarChart3,
+  MessageSquare,
+  FilePenLine,
+  User,
+  Settings,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  LogOut,
+  X,
+  Briefcase,
+} from "lucide-react"
+import { Link, useLocation, useNavigate } from "react-router-dom"
+import { AnimatePresence, motion } from "framer-motion"
+import { useAuth } from "../context/AuthContext"
+import { API_BASE_URL } from "../services/api"
 
-function Sidebar() {
+const NAV_GROUPS = [
+  {
+    label: "Workspace",
+    items: [
+      { name: "Dashboard", path: "/dashboard", icon: LayoutDashboard },
+      { name: "Resume Analyzer", path: "/analyzer", icon: FileSearch },
+      { name: "My Resumes", path: "/resumes", icon: FolderOpen },
+      { name: "Analysis History", path: "/history", icon: History },
+    ],
+  },
+  {
+    label: "Intelligence",
+    items: [
+      { name: "ATS Analytics", path: "/analytics", icon: BarChart3 },
+      { name: "AI Career Assistant", path: "/assistant", icon: MessageSquare },
+      { name: "Cover Letter", path: "/cover-letter", icon: FilePenLine },
+    ],
+  },
+  {
+    label: "Account",
+    items: [
+      { name: "Profile", path: "/profile", icon: User },
+      { name: "Settings", path: "/settings", icon: Settings, matchAlso: ["/preferences"] },
+    ],
+  },
+]
+
+function getInitials(name, email) {
+  const source = (name || email || "U").trim()
+  const parts = source.split(/\s+/).filter(Boolean)
+  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase()
+  return source.slice(0, 2).toUpperCase()
+}
+
+function SidebarContent({ collapsed, onToggleCollapse, mobile = false, onCloseMobile }) {
   const location = useLocation()
-  
-  const menu = [
-    { name: "Dashboard", path: "/dashboard", icon: LayoutDashboard },
-    { name: "Analyzer", path: "/analyzer", icon: FileText },
-    { name: "History", path: "/history", icon: History },
-  ]
-  const bottomMenu = [
-    { name: "Preferences", path: "/preferences", icon: Settings }
-  ]
+  const navigate = useNavigate()
+  const { user, logout } = useAuth()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef(null)
+
+  useEffect(() => {
+    const handleOutside = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        setMenuOpen(false)
+      }
+    }
+    document.addEventListener("mousedown", handleOutside)
+    return () => document.removeEventListener("mousedown", handleOutside)
+  }, [])
+
+  const displayName = user?.fullname || user?.name || user?.email?.split("@")[0] || "Account"
+  const displayEmail = user?.email || "Signed in"
+  const avatarSrc = user?.avatar_url
+    ? user.avatar_url.startsWith("http")
+      ? user.avatar_url
+      : `${API_BASE_URL}${user.avatar_url}`
+    : null
+
+  const isRouteActive = (item) => {
+    if (location.pathname === item.path) return true
+    if (item.path === "/history" && location.pathname.startsWith("/results")) return true
+    if (item.matchAlso?.some((p) => location.pathname === p)) return true
+    return false
+  }
 
   return (
-    <div className="w-[240px] h-full bg-theme-sidebar flex flex-col border-r border-theme-border z-30 select-none transition-colors duration-500 relative overflow-hidden font-sans">
-      
-      {/* Sidebar background glow */}
-      <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[30%] bg-theme-accent/5 blur-[80px] pointer-events-none" />
+    <div
+      className="flex h-full flex-col bg-[var(--sidebar)] text-[var(--sidebar-text)] border-r border-[var(--sidebar-border)] select-none"
+      style={{
+        width: mobile ? 264 : collapsed ? 72 : 248,
+        transition: "width 200ms ease",
+      }}
+    >
+      {/* Brand header */}
+      <div
+        className={`flex h-16 shrink-0 items-center border-b border-[var(--sidebar-border)] ${
+          collapsed && !mobile ? "justify-center px-2" : "justify-between px-4"
+        }`}
+      >
+        <Link
+          to="/dashboard"
+          onClick={() => mobile && onCloseMobile?.()}
+          className="flex items-center gap-2.5 min-w-0"
+        >
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-white">
+            <Briefcase size={16} strokeWidth={2} />
+          </div>
+          {(!collapsed || mobile) && (
+            <div className="min-w-0">
+              <p className="text-[14px] font-semibold tracking-tight text-white leading-tight truncate">
+                HireSense AI
+              </p>
+              <p className="text-[11px] text-[var(--sidebar-muted)] leading-tight truncate">
+                Recruitment Suite
+              </p>
+            </div>
+          )}
+        </Link>
 
-      <div className="px-6 h-16 flex items-center gap-3 shrink-0 mb-4">
-        <div className="w-9 h-9 rounded-xl border border-theme-accent/30 bg-gradient-to-br from-violet-500/35 via-indigo-500/25 to-cyan-400/20 flex items-center justify-center text-white shadow-accent-glow relative overflow-hidden group">
-          <BrainCircuit size={15} className="relative z-10" />
-          <BriefcaseBusiness size={11} className="absolute -bottom-[1px] -right-[1px] z-10 text-cyan-100" />
-          <motion.div
-            animate={{ x: ["120%", "-120%"] }}
-            transition={{ repeat: Infinity, duration: 2.2, ease: "linear" }}
-            className="absolute inset-0 bg-white/20 skew-x-12"
-          />
-        </div>
-        <div className="flex flex-col">
-           <h2 className="text-[15px] font-black text-gradient-brand tracking-tighter leading-none">
-             HIRESENSE
-           </h2>
-           <span className="text-[10px] text-theme-textSecondary font-bold tracking-widest uppercase">AI Hiring Copilot</span>
-        </div>
+        {mobile ? (
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            aria-label="Close navigation menu"
+            className="rounded-lg p-1.5 text-[var(--sidebar-muted)] hover:bg-[var(--sidebar-hover)] hover:text-white transition-colors"
+          >
+            <X size={18} />
+          </button>
+        ) : (
+          !collapsed && (
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              aria-label="Collapse sidebar"
+              title="Collapse sidebar"
+              className="rounded-md p-1.5 text-[var(--sidebar-muted)] hover:bg-[var(--sidebar-hover)] hover:text-white transition-colors"
+            >
+              <ChevronLeft size={16} />
+            </button>
+          )
+        )}
       </div>
 
-      <nav className="flex-1 px-3 overflow-y-auto py-2 space-y-8">
-        <div>
-          <p className="px-4 mb-3 text-[10px] font-black text-theme-textSecondary uppercase tracking-[0.2em] opacity-40">Intelligence</p>
-          <ul className="space-y-1">
-            {menu.map((item) => {
-              const Icon = item.icon
-              const isActive = location.pathname === item.path
-
-              return (
-                <li key={item.name}>
-                  <Link
-                    to={item.path}
-                    className={`relative group flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-300 text-[13px] font-semibold 
-                    ${isActive 
-                      ? "bg-theme-accent/5 text-theme-accent shadow-sm" 
-                      : "text-theme-textSecondary hover:text-theme-text hover:bg-theme-hover"
-                    }`}
-                  >
-                    {isActive && (
-                      <motion.div 
-                        layoutId="sidebar-active"
-                        className="absolute inset-x-0 inset-y-0 bg-theme-accent/5 border border-theme-accent/20 rounded-xl"
-                        transition={{ duration: 0.3, type: "spring", stiffness: 300, damping: 30 }}
-                      />
-                    )}
-                    <Icon 
-                      size={18} 
-                      className={`relative z-10 transition-all duration-300 group-hover:scale-110 ${isActive ? "text-theme-accent" : "text-theme-textSecondary group-hover:text-theme-text"}`} 
-                    />
-                    <span className="relative z-10">{item.name}</span>
-                  </Link>
-                </li>
-              )
-            })}
-          </ul>
+      {/* Expand button when collapsed on desktop */}
+      {!mobile && collapsed && (
+        <div className="flex justify-center pt-3">
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            aria-label="Expand sidebar"
+            title="Expand sidebar"
+            className="rounded-md p-1.5 text-[var(--sidebar-muted)] hover:bg-[var(--sidebar-hover)] hover:text-white transition-colors"
+          >
+            <ChevronRight size={16} />
+          </button>
         </div>
+      )}
 
-        <div>
-          <p className="px-4 mb-3 text-[10px] font-black text-theme-textSecondary uppercase tracking-[0.2em] opacity-40">Control</p>
-          <ul className="space-y-1">
-            {bottomMenu.map((item) => {
-              const Icon = item.icon
-              const isActive = location.pathname === item.path
-
-              return (
-                <li key={item.name}>
-                  <Link
-                    to={item.path}
-                    className={`relative group flex items-center gap-3 px-4 py-2.5 rounded-xl transition-all duration-300 text-[13px] font-semibold 
-                    ${isActive 
-                      ? "bg-theme-accent/5 text-theme-accent shadow-sm" 
-                      : "text-theme-textSecondary hover:text-theme-text hover:bg-theme-hover"
-                    }`}
-                  >
-                    {isActive && (
-                      <motion.div 
-                        layoutId="sidebar-active"
-                        className="absolute inset-x-0 inset-y-0 bg-theme-accent/5 border border-theme-accent/20 rounded-xl"
-                        transition={{ duration: 0.3, type: "spring", stiffness: 300, damping: 30 }}
+      {/* Navigation groups */}
+      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6" aria-label="Main navigation">
+        {NAV_GROUPS.map((group) => (
+          <div key={group.label}>
+            {(!collapsed || mobile) && (
+              <p className="mb-2 px-2.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--sidebar-muted)]">
+                {group.label}
+              </p>
+            )}
+            <ul className="space-y-1">
+              {group.items.map((item) => {
+                const Icon = item.icon
+                const active = isRouteActive(item)
+                return (
+                  <li key={item.path}>
+                    <Link
+                      to={item.path}
+                      onClick={() => mobile && onCloseMobile?.()}
+                      title={collapsed && !mobile ? item.name : undefined}
+                      className={`group relative flex items-center rounded-lg text-[13px] font-medium transition-colors duration-150 ${
+                        collapsed && !mobile ? "justify-center p-2.5" : "gap-3 px-2.5 py-2"
+                      } ${
+                        active
+                          ? "bg-[var(--sidebar-active)] text-white"
+                          : "text-[var(--sidebar-muted)] hover:bg-[var(--sidebar-hover)] hover:text-white"
+                      }`}
+                    >
+                      {active && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-[var(--accent)]"
+                        />
+                      )}
+                      <Icon
+                        size={17}
+                        strokeWidth={active ? 2 : 1.75}
+                        className={active ? "text-[#C5B3E6] shrink-0" : "shrink-0"}
                       />
-                    )}
-                    <Icon 
-                      size={18} 
-                      className={`relative z-10 transition-all duration-300 group-hover:scale-110 ${isActive ? "text-theme-accent" : "text-theme-textSecondary group-hover:text-theme-text"}`} 
-                    />
-                    <span className="relative z-10">{item.name}</span>
-                  </Link>
-                </li>
-              )
-            })}
-          </ul>
-        </div>
+                      {(!collapsed || mobile) && <span className="truncate">{item.name}</span>}
+                    </Link>
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        ))}
       </nav>
-      
-      <div className="p-4 m-3 mt-auto bg-theme-surface/50 border border-theme-border rounded-2xl relative overflow-hidden group overflow-hidden">
-        {/* Decorative glow */}
-        <div className="absolute top-0 right-0 w-24 h-24 bg-theme-accent/10 blur-2xl rounded-full -mr-12 -mt-12 group-hover:bg-theme-accent/20 transition-colors duration-500" />
-        
-        <Link to="/profile" className="flex items-center gap-3 relative z-10">
-          <div className="w-9 h-9 rounded-xl bg-theme-accent/20 border border-theme-accent/30 flex items-center justify-center text-theme-accent group-hover:bg-theme-accent group-hover:text-white transition-all duration-500 shrink-0">
-            <User size={18} />
+
+      {/* Profile dropdown footer */}
+      <div
+        ref={menuRef}
+        className="relative shrink-0 border-t border-[var(--sidebar-border)] p-3"
+      >
+        <AnimatePresence>
+          {menuOpen && (
+            <motion.div
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: 6 }}
+              transition={{ duration: 0.15 }}
+              className={`absolute bottom-full mb-2 z-50 rounded-xl border border-[var(--sidebar-border)] bg-[#2B2B34] p-1.5 shadow-modal ${
+                collapsed && !mobile ? "left-2 w-52" : "left-3 right-3"
+              }`}
+            >
+              <div className="px-2.5 py-2 border-b border-[var(--sidebar-border)] mb-1">
+                <p className="text-[12px] font-semibold text-white truncate">{displayName}</p>
+                <p className="text-[11px] text-[var(--sidebar-muted)] truncate">{displayEmail}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false)
+                  mobile && onCloseMobile?.()
+                  navigate("/profile")
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[12px] font-medium text-[var(--sidebar-text)] hover:bg-[var(--sidebar-hover)] transition-colors"
+              >
+                <User size={14} className="text-[var(--sidebar-muted)]" />
+                View Profile
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false)
+                  mobile && onCloseMobile?.()
+                  navigate("/settings")
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[12px] font-medium text-[var(--sidebar-text)] hover:bg-[var(--sidebar-hover)] transition-colors"
+              >
+                <Settings size={14} className="text-[var(--sidebar-muted)]" />
+                Settings
+              </button>
+              <div className="my-1 border-t border-[var(--sidebar-border)]" />
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false)
+                  logout()
+                  navigate("/login")
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[12px] font-medium text-[#FCA5A5] hover:bg-red-500/15 transition-colors"
+              >
+                <LogOut size={14} />
+                Sign out
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <button
+          type="button"
+          onClick={() => setMenuOpen((prev) => !prev)}
+          aria-expanded={menuOpen}
+          aria-label="Open account menu"
+          className={`flex w-full items-center rounded-lg p-2 transition-colors hover:bg-[var(--sidebar-hover)] ${
+            collapsed && !mobile ? "justify-center" : "gap-2.5"
+          }`}
+        >
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)]/20 border border-[var(--accent)]/35 text-[11px] font-semibold text-[#DDD2F2] overflow-hidden">
+            {avatarSrc ? (
+              <img src={avatarSrc} alt={displayName} className="h-full w-full object-cover" />
+            ) : (
+              getInitials(displayName, displayEmail)
+            )}
           </div>
-          <div className="flex flex-col min-w-0">
-             <p className="text-[13px] font-bold text-theme-text truncate leading-none mb-1">Port Recruiter</p>
-             <div className="flex items-center gap-1">
-                <div className="w-1 h-1 rounded-full bg-success" />
-                <p className="text-[10px] text-theme-textSecondary font-bold uppercase tracking-widest opacity-60">Verified</p>
-             </div>
-          </div>
-        </Link>
+          {(!collapsed || mobile) && (
+            <>
+              <div className="flex-1 min-w-0 text-left">
+                <p className="text-[12px] font-medium text-white truncate leading-tight">
+                  {displayName}
+                </p>
+                <p className="text-[11px] text-[var(--sidebar-muted)] truncate leading-tight">
+                  {displayEmail}
+                </p>
+              </div>
+              <ChevronUp
+                size={14}
+                className={`shrink-0 text-[var(--sidebar-muted)] transition-transform duration-150 ${
+                  menuOpen ? "rotate-180" : ""
+                }`}
+              />
+            </>
+          )}
+        </button>
       </div>
     </div>
+  )
+}
+
+function Sidebar({ collapsed = false, onToggleCollapse, mobileOpen = false, onCloseMobile }) {
+  return (
+    <>
+      {/* Desktop sidebar */}
+      <aside className="hidden lg:block h-full shrink-0 z-30">
+        <SidebarContent collapsed={collapsed} onToggleCollapse={onToggleCollapse} />
+      </aside>
+
+      {/* Mobile slide-over drawer */}
+      <AnimatePresence>
+        {mobileOpen && (
+          <div className="fixed inset-0 z-50 lg:hidden flex">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18 }}
+              onClick={onCloseMobile}
+              className="fixed inset-0 bg-black/50 backdrop-blur-[2px]"
+            />
+            <motion.aside
+              initial={{ x: -280 }}
+              animate={{ x: 0 }}
+              exit={{ x: -280 }}
+              transition={{ duration: 0.22, ease: "easeOut" }}
+              className="relative z-10 h-full shadow-modal"
+            >
+              <SidebarContent
+                collapsed={false}
+                mobile
+                onCloseMobile={onCloseMobile}
+              />
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
+    </>
   )
 }
 

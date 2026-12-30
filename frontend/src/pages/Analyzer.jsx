@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { UploadCloud, Sparkles, ArrowRight } from "lucide-react"
+import { UploadCloud, ArrowRight, FileText, X } from "lucide-react"
 import toast from "react-hot-toast"
-import { motion } from "framer-motion"
 import { useAnalysis } from "../context/AnalysisContext"
 import { analyzeResume } from "../services/analysisService"
 import AnalyzerLoadingSteps from "../components/AnalyzerLoadingSteps"
@@ -27,6 +26,7 @@ export default function Analyzer() {
   const fileInputRef = useRef(null)
   const [loading, setLoading] = useState(false)
   const [loadingStep, setLoadingStep] = useState(0)
+  const [dragActive, setDragActive] = useState(false)
   const [file, setFile] = useState(null)
   const { analysisInput, setAnalysisInput, recordAnalysis, setUploadedResume } = useAnalysis()
 
@@ -36,38 +36,49 @@ export default function Analyzer() {
       return
     }
     const timers = [700, 1400, 2100].map((ms, idx) =>
-      setTimeout(() => {
-        setLoadingStep(idx + 1)
-      }, ms)
+      setTimeout(() => setLoadingStep(idx + 1), ms)
     )
-    return () => {
-      timers.forEach((timer) => clearTimeout(timer))
-    }
+    return () => timers.forEach((t) => clearTimeout(t))
   }, [loading])
+
+  const pickFile = (candidate) => {
+    if (!candidate) return
+    const name = candidate.name.toLowerCase()
+    if (!name.endsWith(".pdf") && !name.endsWith(".docx")) {
+      toast.error("Please upload a PDF or DOCX file.")
+      return
+    }
+    if (candidate.size > 10 * 1024 * 1024) {
+      toast.error("File size must be under 10 MB.")
+      return
+    }
+    setFile(candidate)
+  }
+
+  const onDrop = (e) => {
+    e.preventDefault()
+    setDragActive(false)
+    const dropped = e.dataTransfer.files?.[0]
+    pickFile(dropped)
+  }
 
   const onSubmit = async (event) => {
     event.preventDefault()
     if (!file) {
-      toast.error("Please upload a resume")
+      toast.error("Please upload a resume file.")
       return
     }
     if (!analysisInput.role.trim()) {
-      toast.error("Please select a role")
+      toast.error("Please select a target role.")
       return
     }
     if (analysisInput.jobDescription.trim() && analysisInput.jobDescription.trim().length < 30) {
-      toast.error("Job description should be at least 30 characters")
+      toast.error("Job description should be at least 30 characters.")
       return
     }
 
     setLoading(true)
     try {
-      const fileName = file.name.toLowerCase()
-      const isSupported = fileName.endsWith(".pdf") || fileName.endsWith(".docx")
-      if (!isSupported) {
-        throw new Error("Only PDF or DOCX files are supported")
-      }
-
       const data = await analyzeResume({
         file,
         role: analysisInput.role,
@@ -82,84 +93,110 @@ export default function Analyzer() {
       recordAnalysis(data)
 
       if (data?.isMock) {
-        toast("API unavailable. Showing fallback analysis.", { icon: "ℹ️" })
+        toast("API unavailable. Showing fallback analysis.")
       } else {
-        toast.success("Resume analyzed successfully")
+        toast.success("Resume analysis complete.")
       }
-
       navigate(`/results/${data.id}`)
     } catch (error) {
-      toast.error(error.message || "Unable to analyze resume")
+      toast.error(error.message || "Unable to analyze resume.")
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35 }}
-      style={{ padding: "32px 40px", maxWidth: 1180, margin: "0 auto" }}
-    >
-      <motion.div
-        className="card card-lift glow-card"
-        initial={{ opacity: 0, y: 14 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35, delay: 0.05 }}
-        style={{ padding: 28, marginBottom: 22 }}
-      >
-        <p style={{ fontSize: 11, fontWeight: 800, color: "var(--accent)", textTransform: "uppercase", letterSpacing: ".09em", marginBottom: 8 }}>
-          Resume Analyzer
+    <div className="mx-auto max-w-[960px] space-y-6 p-4 sm:p-6 lg:p-8">
+      <div>
+        <p className="page-eyebrow">Analyzer</p>
+        <h2 className="page-title mt-1">Resume Analyzer</h2>
+        <p className="page-subtitle mt-1">
+          Upload a PDF or DOCX resume, select the target role, and optionally paste a job description to evaluate ATS alignment.
         </p>
-        <h1 style={{ fontSize: 30, fontWeight: 900, color: "var(--text)", margin: 0 }}>
-          Upload and analyze ATS fit
-        </h1>
-        <p style={{ marginTop: 10, color: "var(--text-2)", fontSize: 14 }}>
-          Upload your resume, choose a target role, and optionally add a job description for sharper matching.
-        </p>
-      </motion.div>
+      </div>
 
-      <motion.form
-        className="card card-lift"
-        initial={{ opacity: 0, y: 14 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35, delay: 0.1 }}
-        style={{ padding: 24, display: "grid", gap: 18 }}
-        onSubmit={onSubmit}
-      >
+      <form onSubmit={onSubmit} className="card p-6 sm:p-7 space-y-6">
+        {/* Dropzone */}
         <div>
-          <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "var(--text-2)", marginBottom: 8 }}>
-            Resume Upload
-          </label>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            style={{ width: "100%", justifyContent: "center", padding: "14px 16px", borderStyle: "dashed" }}
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <UploadCloud size={16} />
-            {file ? file.name : "Choose PDF or DOCX"}
-          </button>
+          <label className="label">Resume File (PDF or DOCX, max 10 MB)</label>
+          {!file ? (
+            <div
+              onDragOver={(e) => {
+                e.preventDefault()
+                setDragActive(true)
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={onDrop}
+              onClick={() => fileInputRef.current?.click()}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault()
+                  fileInputRef.current?.click()
+                }
+              }}
+              className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed px-6 py-10 text-center transition-colors ${
+                dragActive
+                  ? "border-theme-accent bg-theme-accentSoft"
+                  : "border-theme-border bg-theme-bg hover:border-theme-accent"
+              }`}
+            >
+              <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-lg bg-theme-surface border border-theme-border text-theme-accent">
+                <UploadCloud size={22} />
+              </div>
+              <p className="text-[14px] font-medium text-theme-text">
+                Drop your resume here, or <span className="text-theme-accentText underline">browse files</span>
+              </p>
+              <p className="mt-1 text-[12px] text-theme-textSecondary">
+                Supports .pdf and .docx up to 10 MB
+              </p>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-theme-border bg-theme-bg px-4 py-3.5">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-theme-accentSoft text-theme-accentText">
+                  <FileText size={18} />
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-[13px] font-medium text-theme-text">{file.name}</p>
+                  <p className="text-[12px] text-theme-textSecondary">
+                    {(file.size / 1024).toFixed(1)} KB
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFile(null)}
+                aria-label="Remove selected file"
+                className="rounded-lg p-1.5 text-theme-textSecondary hover:bg-theme-hover hover:text-theme-text transition-colors"
+              >
+                <X size={16} />
+              </button>
+            </div>
+          )}
+
           <input
             ref={fileInputRef}
             type="file"
             accept=".pdf,.docx"
-            style={{ display: "none" }}
-            onChange={(e) => setFile(e.target.files?.[0] || null)}
+            className="hidden"
+            onChange={(e) => pickFile(e.target.files?.[0] || null)}
           />
         </div>
 
+        {/* Target role */}
         <div>
-          <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "var(--text-2)", marginBottom: 8 }}>
+          <label htmlFor="target-role" className="label">
             Target Role
           </label>
           <select
+            id="target-role"
             className="input"
             value={analysisInput.role}
             onChange={(e) => setAnalysisInput((prev) => ({ ...prev, role: e.target.value }))}
           >
-            <option value="">Select role</option>
+            <option value="">Select a target role</option>
             {ROLES.map((role) => (
               <option key={role} value={role}>
                 {role}
@@ -168,56 +205,47 @@ export default function Analyzer() {
           </select>
         </div>
 
+        {/* Job description */}
         <div>
-          <label style={{ display: "block", fontSize: 12, fontWeight: 700, color: "var(--text-2)", marginBottom: 8 }}>
-            Job Description (Optional)
+          <label htmlFor="job-description" className="label">
+            Job Description <span className="font-normal text-theme-textSecondary">(Optional)</span>
           </label>
           <textarea
-            className="input"
-            rows={10}
-            placeholder="Paste job description and requirements..."
+            id="job-description"
+            className="input min-h-[180px] resize-y"
+            rows={7}
+            placeholder="Paste the job description and key requirements for more precise skill matching..."
             value={analysisInput.jobDescription}
             onChange={(e) =>
-              setAnalysisInput((prev) => ({
-                ...prev,
-                jobDescription: e.target.value,
-              }))
+              setAnalysisInput((prev) => ({ ...prev, jobDescription: e.target.value }))
             }
           />
+          <p className="mt-1.5 text-[12px] text-theme-textSecondary">
+            Leave blank to score against standard role benchmarks.
+          </p>
         </div>
 
-        <div style={{ display: "flex", justifyContent: "flex-end" }}>
+        <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-theme-border pt-5">
+          <button
+            type="button"
+            onClick={() => navigate("/dashboard")}
+            className="btn btn-secondary"
+            disabled={loading}
+          >
+            Cancel
+          </button>
           <button
             type="submit"
-            className="btn btn-primary btn-glow"
             disabled={loading || !file}
+            className="btn btn-primary"
           >
-            {loading ? (
-              <>
-                <motion.span
-                  className="inline-block"
-                  animate={{ rotate: 360 }}
-                  transition={{ repeat: Infinity, duration: 0.8, ease: "linear" }}
-                  style={{ width: 14, height: 14, border: "2px solid rgba(255,255,255,.35)", borderTopColor: "#fff", borderRadius: "50%" }}
-                />
-                Analyzing...
-              </>
-            ) : (
-              <>
-                <Sparkles size={15} />
-                Analyze Resume
-                <ArrowRight size={15} />
-              </>
-            )}
+            {loading ? "Analyzing..." : "Analyze Resume"}
+            {!loading && <ArrowRight size={15} />}
           </button>
         </div>
-      </motion.form>
+      </form>
 
-      {loading ? (
-        <div style={{ marginTop: 18 }}>
-          <AnalyzerLoadingSteps currentStep={loadingStep} />
-        </div>
-      ) : null}
-    </motion.div>
+      {loading && <AnalyzerLoadingSteps currentStep={loadingStep} />}
+    </div>
   )
 }

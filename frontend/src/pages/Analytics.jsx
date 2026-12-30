@@ -1,115 +1,117 @@
 import { useEffect, useState } from "react"
 import axios from "axios"
-import { BarChart3, Target, BrainCircuit } from "lucide-react"
+import { useNavigate } from "react-router-dom"
+import { BarChart3, Upload } from "lucide-react"
 import AnalyticsCharts from "../components/AnalyticsCharts"
 import EmptyState from "../components/EmptyState"
-
-const API_BASE_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000"
+import { API_BASE_URL } from "../services/api"
 
 export default function Analytics() {
+  const navigate = useNavigate()
   const [overview, setOverview] = useState(null)
   const [skills, setSkills] = useState([])
   const [scoreBuckets, setScoreBuckets] = useState([])
+  const [trend, setTrend] = useState([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
+    let cancelled = false
     const fetchAnalytics = async () => {
       setLoading(true)
       try {
-        const [overviewRes, skillsRes, scoresRes] = await Promise.all([
+        const [overviewRes, skillsRes, scoresRes, trendRes] = await Promise.all([
           axios.get(`${API_BASE_URL}/analytics/overview`),
           axios.get(`${API_BASE_URL}/analytics/skills`),
           axios.get(`${API_BASE_URL}/analytics/scores`),
+          axios.get(`${API_BASE_URL}/analytics/trend`),
         ])
+        if (cancelled) return
         setOverview(overviewRes.data || {})
-        setSkills(skillsRes.data || [])
-        setScoreBuckets(scoresRes.data || [])
-      } catch (error) {
-        setOverview(null)
-        setSkills([])
-        setScoreBuckets([])
+        setSkills(Array.isArray(skillsRes.data) ? skillsRes.data : [])
+        setScoreBuckets(Array.isArray(scoresRes.data) ? scoresRes.data : [])
+        setTrend(Array.isArray(trendRes.data) ? trendRes.data : [])
+      } catch {
+        if (!cancelled) {
+          setOverview(null)
+          setSkills([])
+          setScoreBuckets([])
+          setTrend([])
+        }
       } finally {
-        setLoading(false)
+        if (!cancelled) setLoading(false)
       }
     }
-
     fetchAnalytics()
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   const totalResumes = Number(overview?.total_resumes || 0)
 
   return (
-    <div style={{ padding: "32px 40px", maxWidth: 1320, margin: "0 auto", display: "grid", gap: 20 }}>
-      <div className="card" style={{ padding: 24 }}>
-        <p style={{ fontSize: 11, fontWeight: 800, color: "var(--accent)", textTransform: "uppercase", letterSpacing: ".09em", marginBottom: 8 }}>
-          Analytics
-        </p>
-        <h1 style={{ margin: 0, fontSize: 30, fontWeight: 900 }}>Match Rate and AI Accuracy</h1>
+    <div className="mx-auto max-w-[1360px] space-y-6 p-4 sm:p-6 lg:p-8">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="page-eyebrow">Intelligence</p>
+          <h2 className="page-title mt-1">ATS Analytics</h2>
+          <p className="page-subtitle mt-1">
+            Score distribution, submission velocity, and skill frequency across all analyzed resumes.
+          </p>
+        </div>
+        <button type="button" onClick={() => navigate("/analyzer")} className="btn btn-primary w-fit">
+          <Upload size={15} />
+          Analyze Resume
+        </button>
       </div>
 
       {loading ? (
-        <div className="card" style={{ padding: 20 }}>
-          <p style={{ margin: 0, color: "var(--text-2)" }}>Loading analytics...</p>
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="card p-5"><div className="skeleton h-16 w-full" /></div>
+            ))}
+          </div>
+          <div className="card p-5"><div className="skeleton h-64 w-full" /></div>
         </div>
       ) : totalResumes === 0 ? (
-        <div className="card" style={{ padding: 20 }}>
+        <div className="card p-8">
           <EmptyState
-            title="No analytics yet"
-            description="No data yet. Upload your first resume."
             icon={BarChart3}
+            title="No analytics data yet"
+            description="Upload and analyze resumes to view ATS trends and skill insights."
+            action={
+              <button type="button" onClick={() => navigate("/analyzer")} className="btn btn-primary">
+                <Upload size={14} />
+                Upload Resume
+              </button>
+            }
           />
         </div>
       ) : (
         <>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 12 }}>
-            <div className="card" style={{ padding: 18 }}>
-              <p style={{ margin: 0, color: "var(--text-2)", fontSize: 12, textTransform: "uppercase", fontWeight: 700 }}>Match Rate</p>
-              <p style={{ margin: "8px 0 0", fontSize: 30, fontWeight: 900 }}>{Math.round(overview?.avg_score || 0)}%</p>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="card p-5">
+              <p className="text-[12px] font-medium text-theme-textSecondary">Average ATS Score</p>
+              <p className="mt-2 text-[28px] font-semibold text-theme-text tabular-nums">
+                {Math.round(overview?.avg_score || 0)}%
+              </p>
             </div>
-            <div className="card" style={{ padding: 18 }}>
-              <p style={{ margin: 0, color: "var(--text-2)", fontSize: 12, textTransform: "uppercase", fontWeight: 700 }}>AI Accuracy</p>
-              <p style={{ margin: "8px 0 0", fontSize: 30, fontWeight: 900 }}>{Math.round((overview?.avg_score || 0) * 0.96)}%</p>
+            <div className="card p-5">
+              <p className="text-[12px] font-medium text-theme-textSecondary">Strong Matches (80%+)</p>
+              <p className="mt-2 text-[28px] font-semibold text-theme-text tabular-nums">
+                {overview?.recent_matches ?? 0}
+              </p>
             </div>
-            <div className="card" style={{ padding: 18 }}>
-              <p style={{ margin: 0, color: "var(--text-2)", fontSize: 12, textTransform: "uppercase", fontWeight: 700 }}>Total Resumes</p>
-              <p style={{ margin: "8px 0 0", fontSize: 30, fontWeight: 900 }}>{totalResumes}</p>
+            <div className="card p-5">
+              <p className="text-[12px] font-medium text-theme-textSecondary">Total Resumes Analyzed</p>
+              <p className="mt-2 text-[28px] font-semibold text-theme-text tabular-nums">
+                {totalResumes}
+              </p>
             </div>
           </div>
 
-          <div className="card" style={{ padding: 16 }}>
-            <AnalyticsCharts showSkills />
-          </div>
-
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12 }}>
-            <div className="card" style={{ padding: 18 }}>
-              <h3 style={{ margin: "0 0 10px", fontSize: 15 }}>Top Skills</h3>
-              {skills.length === 0 ? (
-                <p style={{ margin: 0, color: "var(--text-2)" }}>No skill data available.</p>
-              ) : (
-                <ul style={{ margin: 0, paddingLeft: 18 }}>
-                  {skills.map((item) => (
-                    <li key={`${item.name}-${item.count}`} style={{ marginBottom: 6 }}>
-                      {item.name}: {item.count}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-            <div className="card" style={{ padding: 18 }}>
-              <h3 style={{ margin: "0 0 10px", fontSize: 15 }}>Score Distribution</h3>
-              {scoreBuckets.length === 0 ? (
-                <p style={{ margin: 0, color: "var(--text-2)" }}>No score data available.</p>
-              ) : (
-                <ul style={{ margin: 0, paddingLeft: 18 }}>
-                  {scoreBuckets.map((item) => (
-                    <li key={`${item.name}-${item.value}`} style={{ marginBottom: 6 }}>
-                      {item.name}: {item.value}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          </div>
+          <AnalyticsCharts trend={trend} scores={scoreBuckets} skills={skills} showSkills />
         </>
       )}
     </div>

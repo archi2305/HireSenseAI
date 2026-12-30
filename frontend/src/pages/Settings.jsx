@@ -1,33 +1,30 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react"
 import {
   Bell,
   Bot,
   CreditCard,
   Download,
-  Eye,
   LogOut,
   Moon,
   Palette,
   Save,
   Shield,
-  Sparkles,
   Sun,
   Trash2,
   User,
   UserRoundX,
-  CheckCircle2,
-  BriefcaseBusiness,
+  Briefcase,
   Lock,
   RefreshCw,
-  Gauge,
-} from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
-import toast from "react-hot-toast";
-import api, { API_BASE_URL } from "../services/api";
-import { useAuth } from "../context/AuthContext";
-import { useTheme } from "../context/ThemeContext";
+  Loader2,
+} from "lucide-react"
+import toast from "react-hot-toast"
+import api, { API_BASE_URL } from "../services/api"
+import { useAuth } from "../context/AuthContext"
+import { useTheme } from "../context/ThemeContext"
+import ConfirmModal from "../components/ConfirmModal"
 
-const LOCAL_PREFS_KEY = "saas_settings_v1";
+const LOCAL_PREFS_KEY = "saas_settings_v1"
 const ROLE_OPTIONS = [
   "Backend Developer",
   "Frontend Developer",
@@ -39,7 +36,7 @@ const ROLE_OPTIONS = [
   "Mobile Developer",
   "UI/UX Designer",
   "Cloud Engineer",
-];
+]
 
 const initialLocalPrefs = {
   ats_strictness: "Standard",
@@ -52,51 +49,60 @@ const initialLocalPrefs = {
   ui_density: "Comfortable",
   weekly_tips: true,
   resume_analysis_alerts: true,
-};
+}
 
-function Toggle({ checked, onChange, label }) {
+function Toggle({ checked, onChange, label, description }) {
   return (
-    <label className="flex items-center justify-between rounded-xl border border-theme-border bg-theme-surface px-4 py-3">
-      <span className="text-sm text-theme-text">{label}</span>
+    <div className="flex items-center justify-between gap-4 rounded-lg border border-theme-border bg-theme-bg px-4 py-3">
+      <div className="min-w-0">
+        <p className="text-[13px] font-medium text-theme-text">{label}</p>
+        {description && <p className="text-[12px] text-theme-textSecondary mt-0.5">{description}</p>}
+      </div>
       <button
         type="button"
+        role="switch"
+        aria-checked={Boolean(checked)}
         onClick={() => onChange(!checked)}
-        className={`h-6 w-11 rounded-full p-1 transition ${
-          checked ? "bg-theme-accent" : "bg-theme-sidebar"
+        className={`relative h-6 w-11 shrink-0 rounded-full transition-colors duration-150 ${
+          checked ? "bg-theme-accent" : "bg-theme-borderStrong"
         }`}
       >
         <span
-          className={`block h-4 w-4 rounded-full bg-white transition ${
+          className={`absolute top-1 left-1 h-4 w-4 rounded-full bg-white shadow-sm transition-transform duration-150 ${
             checked ? "translate-x-5" : "translate-x-0"
           }`}
         />
       </button>
-    </label>
-  );
+    </div>
+  )
 }
 
 function SectionCard({ title, description, children }) {
   return (
-    <div className="rounded-2xl border border-theme-border bg-theme-surface p-5 md:p-6 shadow-sm">
-      <h3 className="text-lg font-semibold text-theme-text">{title}</h3>
-      <p className="mt-1 text-sm text-theme-textSecondary">{description}</p>
-      <div className="mt-5 space-y-4">{children}</div>
+    <div className="card p-6 space-y-5">
+      <div className="border-b border-theme-border pb-4">
+        <h3 className="text-[15px] font-semibold text-theme-text">{title}</h3>
+        <p className="mt-0.5 text-[12px] text-theme-textSecondary">{description}</p>
+      </div>
+      <div className="space-y-4">{children}</div>
     </div>
-  );
+  )
 }
 
 export default function Settings() {
-  const { user, logout } = useAuth();
-  const { theme, setTheme } = useTheme();
-  const [activeSection, setActiveSection] = useState("account");
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [usageStats, setUsageStats] = useState({ analyzed: 0, reports: 0 });
+  const { user, logout, refreshUser } = useAuth()
+  const { theme, setTheme } = useTheme()
+  const [activeSection, setActiveSection] = useState("account")
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [confirmState, setConfirmState] = useState(null)
+  const [confirmLoading, setConfirmLoading] = useState(false)
+  const [usageStats, setUsageStats] = useState({ analyzed: 0, reports: 0 })
   const [passwordForm, setPasswordForm] = useState({
     current_password: "",
     new_password: "",
     confirm_password: "",
-  });
+  })
 
   const [form, setForm] = useState({
     fullname: "",
@@ -107,21 +113,21 @@ export default function Settings() {
     weekly_reports: false,
     resume_match_alerts: true,
     ...initialLocalPrefs,
-  });
+  })
 
   const sections = useMemo(
     () => [
-      { id: "account", label: "Account Settings", icon: User },
-      { id: "resume", label: "Resume Settings", icon: BriefcaseBusiness },
-      { id: "ai", label: "AI Settings", icon: Bot },
+      { id: "account", label: "Account", icon: User },
+      { id: "resume", label: "Resume Defaults", icon: Briefcase },
+      { id: "ai", label: "AI Behavior", icon: Bot },
       { id: "notifications", label: "Notifications", icon: Bell },
       { id: "security", label: "Security", icon: Shield },
       { id: "appearance", label: "Appearance", icon: Palette },
       { id: "privacy", label: "Data & Privacy", icon: Lock },
-      { id: "billing", label: "Billing", icon: CreditCard },
+      { id: "billing", label: "Usage & Plan", icon: CreditCard },
     ],
     []
-  );
+  )
 
   useEffect(() => {
     const bootstrap = async () => {
@@ -129,9 +135,9 @@ export default function Settings() {
         const [settingsRes, profileRes] = await Promise.all([
           api.get("/settings"),
           api.get("/profile/me"),
-        ]);
-        const localPrefsRaw = localStorage.getItem(LOCAL_PREFS_KEY);
-        const localPrefs = localPrefsRaw ? JSON.parse(localPrefsRaw) : {};
+        ])
+        const localPrefsRaw = localStorage.getItem(LOCAL_PREFS_KEY)
+        const localPrefs = localPrefsRaw ? JSON.parse(localPrefsRaw) : {}
         setForm((prev) => ({
           ...prev,
           ...settingsRes.data,
@@ -144,31 +150,31 @@ export default function Settings() {
             settingsRes.data.job_role ||
             localPrefs.job_role ||
             "Backend Developer",
-        }));
-      } catch (error) {
-        toast.error("Could not load settings. Using saved local preferences.");
+        }))
+      } catch {
+        toast.error("Could not load server settings. Showing local defaults.")
       } finally {
-        setLoading(false);
+        setLoading(false)
       }
 
       try {
         const [activityRes, historyRes] = await Promise.all([
           api.get("/profile/activity"),
           api.get("/analyses"),
-        ]);
+        ])
         setUsageStats({
           analyzed: historyRes.data?.length || activityRes.data?.total_analyzed || 0,
           reports: activityRes.data?.reports_generated || 0,
-        });
+        })
       } catch {
-        setUsageStats({ analyzed: 0, reports: 0 });
+        setUsageStats({ analyzed: 0, reports: 0 })
       }
-    };
-    bootstrap();
-  }, [user?.email]);
+    }
+    bootstrap()
+  }, [user?.email])
 
   useEffect(() => {
-    if (loading) return;
+    if (loading) return
     const localSubset = {
       ats_strictness: form.ats_strictness,
       auto_suggestions: form.auto_suggestions,
@@ -181,25 +187,22 @@ export default function Settings() {
       weekly_tips: form.weekly_tips,
       resume_analysis_alerts: form.resume_analysis_alerts,
       job_role: form.job_role,
-    };
-    localStorage.setItem(LOCAL_PREFS_KEY, JSON.stringify(localSubset));
-  }, [form, loading]);
+    }
+    localStorage.setItem(LOCAL_PREFS_KEY, JSON.stringify(localSubset))
+  }, [form, loading])
 
   useEffect(() => {
-    if (form.ui_density === "Compact") {
-      document.documentElement.setAttribute("data-density", "compact");
-    } else {
-      document.documentElement.setAttribute("data-density", "comfortable");
-    }
-  }, [form.ui_density]);
+    document.documentElement.setAttribute(
+      "data-density",
+      form.ui_density === "Compact" ? "compact" : "comfortable"
+    )
+  }, [form.ui_density])
 
-  const updateField = (key, value) => {
-    setForm((prev) => ({ ...prev, [key]: value }));
-  };
+  const updateField = (key, value) => setForm((prev) => ({ ...prev, [key]: value }))
 
   const saveAll = async () => {
-    setSaving(true);
-    const loadingToast = toast.loading("Saving preferences...");
+    setSaving(true)
+    const toastId = toast.loading("Saving settings...")
     try {
       await Promise.all([
         api.put("/settings", {
@@ -216,479 +219,505 @@ export default function Settings() {
           email_alerts: form.email_alerts,
           weekly_reports: form.weekly_reports,
         }),
-      ]);
-      toast.success("Settings saved.", { id: loadingToast });
+      ])
+      toast.success("Settings saved.", { id: toastId })
+      refreshUser?.()
     } catch {
-      toast.error("Failed to save some settings.", { id: loadingToast });
+      toast.error("Unable to save settings.", { id: toastId })
     } finally {
-      setSaving(false);
+      setSaving(false)
     }
-  };
+  }
 
   const uploadAvatar = async (file) => {
-    if (!file) return;
-    const fd = new FormData();
-    fd.append("file", file);
+    if (!file) return
+    const fd = new FormData()
+    fd.append("file", file)
     try {
       const res = await api.post("/profile/avatar", fd, {
         headers: { "Content-Type": "multipart/form-data" },
-      });
-      updateField("avatar_url", res.data.avatar_url);
-      toast.success("Profile image updated.");
+      })
+      updateField("avatar_url", res.data.avatar_url)
+      toast.success("Profile photo updated.")
+      refreshUser?.()
     } catch {
-      toast.error("Avatar upload failed.");
+      toast.error("Avatar upload failed.")
     }
-  };
+  }
 
   const changePassword = async () => {
     if (!passwordForm.current_password || !passwordForm.new_password) {
-      toast.error("Fill current and new password.");
-      return;
+      toast.error("Fill in both current and new password.")
+      return
     }
     if (passwordForm.new_password !== passwordForm.confirm_password) {
-      toast.error("Passwords do not match.");
-      return;
+      toast.error("Passwords do not match.")
+      return
     }
     try {
       await api.post("/profile/change-password", {
         current_password: passwordForm.current_password,
         new_password: passwordForm.new_password,
-      });
-      setPasswordForm({ current_password: "", new_password: "", confirm_password: "" });
-      toast.success("Password changed successfully.");
+      })
+      setPasswordForm({ current_password: "", new_password: "", confirm_password: "" })
+      toast.success("Password updated.")
     } catch (error) {
-      toast.error(error?.response?.data?.detail || "Password update failed.");
+      toast.error(error?.response?.data?.detail || "Password update failed.")
     }
-  };
+  }
 
-  const logoutAllSessions = async () => {
+  const runConfirmedAction = async () => {
+    if (!confirmState) return
+    setConfirmLoading(true)
     try {
-      await api.post("/auth/logout-all-sessions");
-      logout();
-      toast.success("Logged out from all sessions.");
-    } catch {
-      toast.error("Could not log out all sessions.");
+      await confirmState.action()
+      setConfirmState(null)
+    } finally {
+      setConfirmLoading(false)
     }
-  };
-
-  const handleDeleteAccount = async () => {
-    const confirmed = window.confirm("Delete account permanently? This cannot be undone.");
-    if (!confirmed) return;
-    try {
-      await api.delete("/auth/delete-account");
-      logout();
-      toast.success("Account deleted.");
-    } catch {
-      toast.error("Account deletion failed.");
-    }
-  };
+  }
 
   const downloadData = async () => {
     try {
-      const res = await api.get("/settings/export-data");
-      const blob = new Blob([JSON.stringify(res.data, null, 2)], {
-        type: "application/json",
-      });
-      const href = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = href;
-      anchor.download = "hiresense-data-export.json";
-      anchor.click();
-      URL.revokeObjectURL(href);
-      toast.success("Data export downloaded.");
+      const res = await api.get("/settings/export-data")
+      const blob = new Blob([JSON.stringify(res.data, null, 2)], { type: "application/json" })
+      const href = URL.createObjectURL(blob)
+      const anchor = document.createElement("a")
+      anchor.href = href
+      anchor.download = "hiresense-data-export.json"
+      anchor.click()
+      URL.revokeObjectURL(href)
+      toast.success("Export downloaded.")
     } catch {
-      toast.error("Data export failed.");
+      toast.error("Data export failed.")
     }
-  };
-
-  const clearHistory = async () => {
-    const ok = window.confirm("Clear analysis history?");
-    if (!ok) return;
-    try {
-      await api.delete("/settings/clear-history");
-      toast.success("History cleared.");
-    } catch {
-      toast.error("Failed to clear history.");
-    }
-  };
-
-  const deleteAllResumes = async () => {
-    const ok = window.confirm("Delete all resumes?");
-    if (!ok) return;
-    try {
-      await api.delete("/settings/delete-all-resumes");
-      toast.success("All resumes deleted.");
-    } catch {
-      toast.error("Failed to delete resumes.");
-    }
-  };
+  }
 
   if (loading) {
-    return <div className="p-8 text-theme-textSecondary">Loading settings...</div>;
+    return (
+      <div className="flex min-h-[50vh] items-center justify-center">
+        <Loader2 size={24} className="animate-spin text-theme-accent" />
+      </div>
+    )
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-6 md:flex-row">
-      <aside className="md:sticky md:top-6 md:h-fit md:w-[280px] rounded-2xl border border-theme-border bg-theme-sidebar/40 p-4">
-        <p className="mb-3 px-2 text-xs uppercase tracking-[0.2em] text-theme-textSecondary">
-          Preferences
-        </p>
-        <nav className="space-y-1">
-          {sections.map((section) => {
-            const Icon = section.icon;
-            const active = activeSection === section.id;
-            return (
-              <button
-                key={section.id}
-                type="button"
-                onClick={() => setActiveSection(section.id)}
-                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition ${
-                  active
-                    ? "bg-theme-surface text-theme-accent"
-                    : "text-theme-textSecondary hover:bg-theme-surface hover:text-theme-text"
-                }`}
-              >
-                <Icon size={16} />
-                <span>{section.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-      </aside>
-
-      <div className="flex-1 space-y-4 pb-12">
-        <div className="rounded-2xl border border-theme-border bg-theme-surface p-5 md:p-6">
-          <h1 className="text-2xl font-semibold text-theme-text">Settings & Preferences</h1>
-          <p className="mt-1 text-sm text-theme-textSecondary">
-            Configure your account, AI behavior, and privacy controls.
+    <div className="mx-auto max-w-[1240px] space-y-6 p-4 sm:p-6 lg:p-8">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <p className="page-eyebrow">Account</p>
+          <h2 className="page-title mt-1">Settings</h2>
+          <p className="page-subtitle mt-1">
+            Configure your account, analysis preferences, appearance, and privacy controls.
           </p>
         </div>
+        <button type="button" onClick={saveAll} disabled={saving} className="btn btn-primary w-fit">
+          <Save size={14} />
+          {saving ? "Saving..." : "Save Changes"}
+        </button>
+      </div>
 
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={activeSection}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            transition={{ duration: 0.18 }}
-          >
-            {activeSection === "account" && (
-              <SectionCard title="Account Settings" description="Manage identity and account-level actions.">
-                <div className="grid gap-4 md:grid-cols-2">
-                  <label className="space-y-1">
-                    <span className="text-xs text-theme-textSecondary">Name</span>
-                    <input
-                      className="linear-input w-full px-3 py-2"
-                      value={form.fullname}
-                      onChange={(e) => updateField("fullname", e.target.value)}
-                    />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-xs text-theme-textSecondary">Email (readonly)</span>
-                    <input className="linear-input w-full px-3 py-2 opacity-70" value={form.email} readOnly />
-                  </label>
+      <div className="flex flex-col gap-6 md:flex-row">
+        <aside className="md:w-[230px] shrink-0">
+          <nav className="card p-2 flex md:flex-col gap-1 overflow-x-auto">
+            {sections.map((section) => {
+              const Icon = section.icon
+              const active = activeSection === section.id
+              return (
+                <button
+                  key={section.id}
+                  type="button"
+                  onClick={() => setActiveSection(section.id)}
+                  className={`flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors ${
+                    active
+                      ? "bg-theme-accentSoft text-theme-accentText"
+                      : "text-theme-textSecondary hover:bg-theme-hover hover:text-theme-text"
+                  }`}
+                >
+                  <Icon size={15} />
+                  <span>{section.label}</span>
+                </button>
+              )
+            })}
+          </nav>
+        </aside>
+
+        <div className="flex-1 min-w-0 space-y-5">
+          {activeSection === "account" && (
+            <SectionCard title="Account Settings" description="Manage your profile identity and credentials.">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="label">Full Name</label>
+                  <input
+                    className="input"
+                    value={form.fullname || ""}
+                    onChange={(e) => updateField("fullname", e.target.value)}
+                  />
                 </div>
-                <div className="rounded-xl border border-theme-border bg-theme-bg p-4">
-                  <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                    <div className="flex items-center gap-3">
-                      <img
-                        src={
-                          form.avatar_url
-                            ? `${API_BASE_URL}${form.avatar_url}`
-                            : "https://ui-avatars.com/api/?name=User&background=6366f1&color=fff"
-                        }
-                        alt="Profile"
-                        className="h-12 w-12 rounded-full object-cover"
-                      />
-                      <p className="text-sm text-theme-textSecondary">Upload profile image</p>
+                <div>
+                  <label className="label">Email Address (Read-only)</label>
+                  <input className="input" value={form.email || ""} disabled />
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-3 rounded-lg border border-theme-border bg-theme-bg p-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-3">
+                  {form.avatar_url ? (
+                    <img
+                      src={`${API_BASE_URL}${form.avatar_url}`}
+                      alt="Profile"
+                      className="h-11 w-11 rounded-lg object-cover border border-theme-border"
+                    />
+                  ) : (
+                    <div className="flex h-11 w-11 items-center justify-center rounded-lg bg-theme-accentSoft text-theme-accentText">
+                      <User size={18} />
                     </div>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => uploadAvatar(e.target.files?.[0])}
-                      className="text-xs text-theme-textSecondary file:mr-3 file:rounded-lg file:border-0 file:bg-theme-accent file:px-3 file:py-2 file:text-white"
-                    />
+                  )}
+                  <div>
+                    <p className="text-[13px] font-medium text-theme-text">Profile photo</p>
+                    <p className="text-[12px] text-theme-textSecondary">PNG or JPG image</p>
                   </div>
                 </div>
-                <div className="grid gap-3 md:grid-cols-3">
-                  <input
-                    type="password"
-                    placeholder="Current password"
-                    value={passwordForm.current_password}
-                    onChange={(e) =>
-                      setPasswordForm((prev) => ({ ...prev, current_password: e.target.value }))
-                    }
-                    className="linear-input px-3 py-2"
-                  />
-                  <input
-                    type="password"
-                    placeholder="New password"
-                    value={passwordForm.new_password}
-                    onChange={(e) =>
-                      setPasswordForm((prev) => ({ ...prev, new_password: e.target.value }))
-                    }
-                    className="linear-input px-3 py-2"
-                  />
-                  <input
-                    type="password"
-                    placeholder="Confirm password"
-                    value={passwordForm.confirm_password}
-                    onChange={(e) =>
-                      setPasswordForm((prev) => ({ ...prev, confirm_password: e.target.value }))
-                    }
-                    className="linear-input px-3 py-2"
-                  />
-                </div>
-                <div className="flex flex-wrap gap-3">
-                  <button type="button" onClick={changePassword} className="linear-btn-secondary px-4 py-2">
-                    Change Password
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDeleteAccount}
-                    className="rounded-lg border border-red-300 px-4 py-2 text-sm text-red-600 hover:bg-red-50"
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <UserRoundX size={14} /> Delete Account
-                    </span>
-                  </button>
-                </div>
-              </SectionCard>
-            )}
-
-            {activeSection === "resume" && (
-              <SectionCard title="Resume Settings" description="Control scoring and analysis defaults.">
-                <label className="space-y-1 block">
-                  <span className="text-xs text-theme-textSecondary">Default role</span>
-                  <select
-                    className="linear-input w-full px-3 py-2"
-                    value={form.job_role}
-                    onChange={(e) => updateField("job_role", e.target.value)}
-                  >
-                    {ROLE_OPTIONS.map((role) => (
-                      <option key={role} value={role}>
-                        {role}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="space-y-1 block">
-                  <span className="text-xs text-theme-textSecondary">ATS strictness</span>
-                  <select
-                    className="linear-input w-full px-3 py-2"
-                    value={form.ats_strictness}
-                    onChange={(e) => updateField("ats_strictness", e.target.value)}
-                  >
-                    <option>Basic</option>
-                    <option>Standard</option>
-                    <option>Strict</option>
-                  </select>
-                </label>
-                <Toggle
-                  label="Auto suggestions"
-                  checked={form.auto_suggestions}
-                  onChange={(value) => updateField("auto_suggestions", value)}
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => uploadAvatar(e.target.files?.[0])}
+                  className="text-[12px] text-theme-textSecondary file:mr-3 file:cursor-pointer file:rounded-lg file:border file:border-theme-border file:bg-theme-surface file:px-3 file:py-1.5 file:text-[12px] file:font-medium file:text-theme-text"
                 />
-                <Toggle
-                  label="AI rewrite"
-                  checked={form.ai_rewrite}
-                  onChange={(value) => updateField("ai_rewrite", value)}
-                />
-              </SectionCard>
-            )}
+              </div>
 
-            {activeSection === "ai" && (
-              <SectionCard title="AI Settings" description="Tune quality, speed, and style of AI output.">
-                <label className="space-y-1 block">
-                  <span className="text-xs text-theme-textSecondary">AI mode</span>
-                  <select
-                    className="linear-input w-full px-3 py-2"
-                    value={form.ai_mode}
-                    onChange={(e) => updateField("ai_mode", e.target.value)}
-                  >
-                    <option>Fast</option>
-                    <option>Smart</option>
-                  </select>
-                </label>
-                <label className="space-y-1 block">
-                  <span className="text-xs text-theme-textSecondary">Tone</span>
-                  <select
-                    className="linear-input w-full px-3 py-2"
-                    value={form.tone}
-                    onChange={(e) => updateField("tone", e.target.value)}
-                  >
-                    <option>Professional</option>
-                    <option>Creative</option>
-                    <option>Concise</option>
-                  </select>
-                </label>
-                <Toggle
-                  label="Chatbot memory"
-                  checked={form.chatbot_memory}
-                  onChange={(value) => updateField("chatbot_memory", value)}
+              <div className="grid gap-3 sm:grid-cols-3 pt-2">
+                <input
+                  type="password"
+                  placeholder="Current password"
+                  value={passwordForm.current_password}
+                  onChange={(e) => setPasswordForm((p) => ({ ...p, current_password: e.target.value }))}
+                  className="input"
                 />
-              </SectionCard>
-            )}
-
-            {activeSection === "notifications" && (
-              <SectionCard title="Notifications" description="Decide which updates you receive and when.">
-                <Toggle
-                  label="Email alerts"
-                  checked={form.email_alerts}
-                  onChange={(value) => updateField("email_alerts", value)}
+                <input
+                  type="password"
+                  placeholder="New password"
+                  value={passwordForm.new_password}
+                  onChange={(e) => setPasswordForm((p) => ({ ...p, new_password: e.target.value }))}
+                  className="input"
                 />
-                <Toggle
-                  label="Resume analysis alerts"
-                  checked={form.resume_match_alerts}
-                  onChange={(value) => updateField("resume_match_alerts", value)}
+                <input
+                  type="password"
+                  placeholder="Confirm password"
+                  value={passwordForm.confirm_password}
+                  onChange={(e) => setPasswordForm((p) => ({ ...p, confirm_password: e.target.value }))}
+                  className="input"
                 />
-                <Toggle
-                  label="Weekly tips"
-                  checked={form.weekly_tips}
-                  onChange={(value) => updateField("weekly_tips", value)}
-                />
-              </SectionCard>
-            )}
+              </div>
 
-            {activeSection === "security" && (
-              <SectionCard title="Security" description="Keep your account protected and controlled.">
-                <Toggle
-                  label="Enable 2FA"
-                  checked={form.two_fa}
-                  onChange={(value) => updateField("two_fa", value)}
-                />
-                <div className="flex flex-wrap gap-3">
-                  <button type="button" onClick={changePassword} className="linear-btn-secondary px-4 py-2">
-                    Change Password
-                  </button>
-                  <button
-                    type="button"
-                    onClick={logoutAllSessions}
-                    className="rounded-lg border border-theme-border px-4 py-2 text-sm text-theme-text hover:bg-theme-bg"
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <LogOut size={14} /> Logout all sessions
-                    </span>
-                  </button>
-                </div>
-              </SectionCard>
-            )}
-
-            {activeSection === "appearance" && (
-              <SectionCard title="Appearance" description="Customize how the dashboard looks and feels.">
-                <div className="grid gap-3 md:grid-cols-2">
-                  <button
-                    type="button"
-                    onClick={() => setTheme("light")}
-                    className={`rounded-xl border px-4 py-3 text-sm ${
-                      theme === "light"
-                        ? "border-theme-accent bg-theme-accent/10 text-theme-accent"
-                        : "border-theme-border text-theme-textSecondary"
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <Sun size={15} /> Light mode
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTheme("dark")}
-                    className={`rounded-xl border px-4 py-3 text-sm ${
-                      theme === "dark"
-                        ? "border-theme-accent bg-theme-accent/10 text-theme-accent"
-                        : "border-theme-border text-theme-textSecondary"
-                    }`}
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <Moon size={15} /> Dark mode
-                    </span>
-                  </button>
-                </div>
-                <label className="space-y-1 block">
-                  <span className="text-xs text-theme-textSecondary">UI density</span>
-                  <select
-                    className="linear-input w-full px-3 py-2"
-                    value={form.ui_density}
-                    onChange={(e) => updateField("ui_density", e.target.value)}
-                  >
-                    <option>Comfortable</option>
-                    <option>Compact</option>
-                  </select>
-                </label>
-              </SectionCard>
-            )}
-
-            {activeSection === "privacy" && (
-              <SectionCard title="Data & Privacy" description="Control your data, history, and resume records.">
-                <div className="flex flex-wrap gap-3">
-                  <button type="button" onClick={downloadData} className="linear-btn-secondary px-4 py-2">
-                    <span className="inline-flex items-center gap-2">
-                      <Download size={14} /> Download data
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={clearHistory}
-                    className="rounded-lg border border-theme-border px-4 py-2 text-sm text-theme-text hover:bg-theme-bg"
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <RefreshCw size={14} /> Clear history
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={deleteAllResumes}
-                    className="rounded-lg border border-red-300 px-4 py-2 text-sm text-red-600 hover:bg-red-50"
-                  >
-                    <span className="inline-flex items-center gap-2">
-                      <Trash2 size={14} /> Delete all resumes
-                    </span>
-                  </button>
-                </div>
-              </SectionCard>
-            )}
-
-            {activeSection === "billing" && (
-              <SectionCard title="Billing (UI)" description="Plan status and usage for your workspace.">
-                <div className="grid gap-3 md:grid-cols-3">
-                  <div className="rounded-xl border border-theme-border bg-theme-bg p-4">
-                    <p className="text-xs text-theme-textSecondary">Current Plan</p>
-                    <p className="mt-1 text-lg font-semibold text-theme-text">Free</p>
-                  </div>
-                  <div className="rounded-xl border border-theme-border bg-theme-bg p-4">
-                    <p className="text-xs text-theme-textSecondary">Resumes analyzed</p>
-                    <p className="mt-1 text-lg font-semibold text-theme-text">{usageStats.analyzed}</p>
-                  </div>
-                  <div className="rounded-xl border border-theme-border bg-theme-bg p-4">
-                    <p className="text-xs text-theme-textSecondary">Reports generated</p>
-                    <p className="mt-1 text-lg font-semibold text-theme-text">{usageStats.reports}</p>
-                  </div>
-                </div>
+              <div className="flex flex-wrap gap-2.5">
+                <button type="button" onClick={changePassword} className="btn btn-secondary">
+                  Change Password
+                </button>
                 <button
                   type="button"
-                  className="rounded-lg bg-theme-accent px-4 py-2 text-sm font-medium text-white hover:opacity-90"
-                  onClick={() => toast.success("Upgrade flow can be connected to Stripe later.")}
+                  onClick={() =>
+                    setConfirmState({
+                      title: "Delete account permanently",
+                      description: "Are you sure? Your account and saved settings will be permanently removed.",
+                      confirmLabel: "Delete Account",
+                      action: async () => {
+                        try {
+                          await api.delete("/auth/delete-account")
+                          logout()
+                          toast.success("Account deleted.")
+                        } catch {
+                          toast.error("Account deletion failed.")
+                        }
+                      },
+                    })
+                  }
+                  className="btn btn-danger"
                 >
-                  Upgrade Plan
+                  <UserRoundX size={14} />
+                  Delete Account
                 </button>
-              </SectionCard>
-            )}
-          </motion.div>
-        </AnimatePresence>
+              </div>
+            </SectionCard>
+          )}
 
-        <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={saveAll}
-            disabled={saving}
-            className="rounded-lg bg-theme-accent px-5 py-2.5 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
-          >
-            <span className="inline-flex items-center gap-2">
-              <Save size={15} /> {saving ? "Saving..." : "Save Changes"}
-            </span>
-          </button>
+          {activeSection === "resume" && (
+            <SectionCard title="Resume Analysis Defaults" description="Default scoring options for new uploads.">
+              <div>
+                <label className="label">Default Target Role</label>
+                <select
+                  className="input"
+                  value={form.job_role}
+                  onChange={(e) => updateField("job_role", e.target.value)}
+                >
+                  {ROLE_OPTIONS.map((role) => (
+                    <option key={role} value={role}>{role}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="label">ATS Strictness</label>
+                <select
+                  className="input"
+                  value={form.ats_strictness}
+                  onChange={(e) => updateField("ats_strictness", e.target.value)}
+                >
+                  <option>Basic</option>
+                  <option>Standard</option>
+                  <option>Strict</option>
+                </select>
+              </div>
+              <Toggle
+                label="Automatic improvement suggestions"
+                description="Generate improvement tips on every completed scan."
+                checked={form.auto_suggestions}
+                onChange={(v) => updateField("auto_suggestions", v)}
+              />
+              <Toggle
+                label="Bullet rewrite assistance"
+                description="Include before-and-after bullet point rewrites in reports."
+                checked={form.ai_rewrite}
+                onChange={(v) => updateField("ai_rewrite", v)}
+              />
+            </SectionCard>
+          )}
+
+          {activeSection === "ai" && (
+            <SectionCard title="AI Behavior" description="Adjust response mode and writing tone.">
+              <div>
+                <label className="label">Assistant Mode</label>
+                <select
+                  className="input"
+                  value={form.ai_mode}
+                  onChange={(e) => updateField("ai_mode", e.target.value)}
+                >
+                  <option>Fast</option>
+                  <option>Smart</option>
+                </select>
+              </div>
+              <div>
+                <label className="label">Default Tone</label>
+                <select
+                  className="input"
+                  value={form.tone}
+                  onChange={(e) => updateField("tone", e.target.value)}
+                >
+                  <option>Professional</option>
+                  <option>Confident</option>
+                  <option>Concise</option>
+                </select>
+              </div>
+              <Toggle
+                label="Conversation context memory"
+                description="Pass recent chat messages to keep assistant answers relevant."
+                checked={form.chatbot_memory}
+                onChange={(v) => updateField("chatbot_memory", v)}
+              />
+            </SectionCard>
+          )}
+
+          {activeSection === "notifications" && (
+            <SectionCard title="Notifications" description="Choose which alerts and summaries you receive.">
+              <Toggle
+                label="Email alerts"
+                checked={form.email_alerts}
+                onChange={(v) => updateField("email_alerts", v)}
+              />
+              <Toggle
+                label="Resume analysis alerts"
+                checked={form.resume_match_alerts}
+                onChange={(v) => updateField("resume_match_alerts", v)}
+              />
+              <Toggle
+                label="Weekly summary tips"
+                checked={form.weekly_tips}
+                onChange={(v) => updateField("weekly_tips", v)}
+              />
+            </SectionCard>
+          )}
+
+          {activeSection === "security" && (
+            <SectionCard title="Security" description="Protect access to your account and active sessions.">
+              <Toggle
+                label="Two-factor authentication (preference)"
+                checked={form.two_fa}
+                onChange={(v) => updateField("two_fa", v)}
+              />
+              <div className="flex flex-wrap gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setActiveSection("account")}
+                  className="btn btn-secondary"
+                >
+                  Change Password
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setConfirmState({
+                      title: "Sign out of all sessions",
+                      description: "This will end your active session across all devices.",
+                      confirmLabel: "Sign out all",
+                      variant: "primary",
+                      action: async () => {
+                        try {
+                          await api.post("/auth/logout-all-sessions")
+                          logout()
+                          toast.success("Signed out from all sessions.")
+                        } catch {
+                          toast.error("Unable to sign out all sessions.")
+                        }
+                      },
+                    })
+                  }
+                  className="btn btn-secondary"
+                >
+                  <LogOut size={14} />
+                  Sign out all sessions
+                </button>
+              </div>
+            </SectionCard>
+          )}
+
+          {activeSection === "appearance" && (
+            <SectionCard title="Appearance" description="Choose your default theme and layout density.">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => setTheme("light")}
+                  className={`flex items-center gap-3 rounded-xl border p-4 text-left transition-colors ${
+                    theme === "light"
+                      ? "border-theme-accent bg-theme-accentSoft text-theme-accentText"
+                      : "border-theme-border bg-theme-bg text-theme-textSecondary hover:text-theme-text"
+                  }`}
+                >
+                  <Sun size={18} />
+                  <div>
+                    <p className="text-[13px] font-medium">Light mode</p>
+                    <p className="text-[11px] opacity-80">Neutral off-white canvas (default)</p>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTheme("dark")}
+                  className={`flex items-center gap-3 rounded-xl border p-4 text-left transition-colors ${
+                    theme === "dark"
+                      ? "border-theme-accent bg-theme-accentSoft text-theme-accentText"
+                      : "border-theme-border bg-theme-bg text-theme-textSecondary hover:text-theme-text"
+                  }`}
+                >
+                  <Moon size={18} />
+                  <div>
+                    <p className="text-[13px] font-medium">Dark mode</p>
+                    <p className="text-[11px] opacity-80">Charcoal surfaces with lavender accents</p>
+                  </div>
+                </button>
+              </div>
+
+              <div>
+                <label className="label">Interface Density</label>
+                <select
+                  className="input"
+                  value={form.ui_density}
+                  onChange={(e) => updateField("ui_density", e.target.value)}
+                >
+                  <option>Comfortable</option>
+                  <option>Compact</option>
+                </select>
+              </div>
+            </SectionCard>
+          )}
+
+          {activeSection === "privacy" && (
+            <SectionCard title="Data & Privacy" description="Export or manage stored resume analysis records.">
+              <div className="flex flex-wrap gap-2.5">
+                <button type="button" onClick={downloadData} className="btn btn-secondary">
+                  <Download size={14} />
+                  Export my data
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setConfirmState({
+                      title: "Clear analysis history",
+                      description: "This will clear your stored analysis history from the database.",
+                      confirmLabel: "Clear History",
+                      action: async () => {
+                        try {
+                          await api.delete("/settings/clear-history")
+                          toast.success("History cleared.")
+                        } catch {
+                          toast.error("Failed to clear history.")
+                        }
+                      },
+                    })
+                  }
+                  className="btn btn-secondary"
+                >
+                  <RefreshCw size={14} />
+                  Clear history
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setConfirmState({
+                      title: "Delete all uploaded resumes",
+                      description: "All uploaded resumes and reports will be permanently deleted.",
+                      confirmLabel: "Delete All",
+                      action: async () => {
+                        try {
+                          await api.delete("/settings/delete-all-resumes")
+                          toast.success("All resumes deleted.")
+                        } catch {
+                          toast.error("Failed to delete resumes.")
+                        }
+                      },
+                    })
+                  }
+                  className="btn btn-danger"
+                >
+                  <Trash2 size={14} />
+                  Delete all resumes
+                </button>
+              </div>
+            </SectionCard>
+          )}
+
+          {activeSection === "billing" && (
+            <SectionCard title="Usage & Plan" description="Workspace tier and real usage metrics.">
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div className="rounded-lg border border-theme-border bg-theme-bg p-4">
+                  <p className="text-[12px] text-theme-textSecondary">Current Plan</p>
+                  <p className="mt-1 text-[20px] font-semibold text-theme-text">Standard</p>
+                </div>
+                <div className="rounded-lg border border-theme-border bg-theme-bg p-4">
+                  <p className="text-[12px] text-theme-textSecondary">Resumes Analyzed</p>
+                  <p className="mt-1 text-[20px] font-semibold text-theme-text tabular-nums">
+                    {usageStats.analyzed}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-theme-border bg-theme-bg p-4">
+                  <p className="text-[12px] text-theme-textSecondary">Reports Generated</p>
+                  <p className="mt-1 text-[20px] font-semibold text-theme-text tabular-nums">
+                    {usageStats.reports}
+                  </p>
+                </div>
+              </div>
+            </SectionCard>
+          )}
         </div>
       </div>
+
+      <ConfirmModal
+        open={Boolean(confirmState)}
+        title={confirmState?.title}
+        description={confirmState?.description}
+        confirmLabel={confirmState?.confirmLabel}
+        variant={confirmState?.variant || "danger"}
+        loading={confirmLoading}
+        onConfirm={runConfirmedAction}
+        onClose={() => setConfirmState(null)}
+      />
     </div>
-  );
+  )
 }

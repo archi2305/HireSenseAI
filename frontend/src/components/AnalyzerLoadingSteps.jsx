@@ -1,38 +1,38 @@
-import { CheckCircle2, Circle } from "lucide-react"
-import { motion, AnimatePresence } from "framer-motion"
+import { CheckCircle2, Circle, Loader2 } from "lucide-react"
 
 const steps = [
-  "Please wait...",
-  "Loading your resume...",
-  "Parsing your resume...",
-  "Identifying core sections...",
+  "Uploading resume file",
+  "Extracting document text",
+  "Detecting skills and sections",
+  "Calculating ATS score and suggestions",
 ]
 
 export default function AnalyzerLoadingSteps({ currentStep = 0 }) {
   return (
-    <div className="card" style={{ padding: 24, display: "grid", gap: 14 }}>
-      <p style={{ margin: 0, fontSize: 12, fontWeight: 800, color: "var(--accent)", textTransform: "uppercase", letterSpacing: ".08em" }}>
-        AI Processing
-      </p>
-      <AnimatePresence mode="wait">
-        <motion.h3
-          key={currentStep}
-          initial={{ opacity: 0, y: 6 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -6 }}
-          style={{ margin: 0, fontSize: 20, fontWeight: 800 }}
-        >
-          {steps[currentStep] || steps[steps.length - 1]}
-        </motion.h3>
-      </AnimatePresence>
-      <div style={{ display: "grid", gap: 10 }}>
+    <div className="card p-6">
+      <p className="page-eyebrow">Analysis in progress</p>
+      <h3 className="mt-1 text-[16px] font-semibold text-theme-text">
+        {steps[Math.min(currentStep, steps.length - 1)]}...
+      </h3>
+      <div className="mt-4 space-y-2.5">
         {steps.map((step, idx) => {
           const done = idx < currentStep
           const active = idx === currentStep
           return (
-            <div key={step} style={{ display: "flex", alignItems: "center", gap: 8, color: done || active ? "var(--text)" : "var(--text-2)" }}>
-              {done ? <CheckCircle2 size={15} color="var(--success)" /> : <Circle size={15} />}
-              <span style={{ fontSize: 13, fontWeight: active ? 700 : 500 }}>{step}</span>
+            <div
+              key={step}
+              className={`flex items-center gap-2.5 text-[13px] ${
+                done || active ? "text-theme-text" : "text-theme-textMuted"
+              }`}
+            >
+              {done ? (
+                <CheckCircle2 size={16} className="text-[var(--success)] shrink-0" />
+              ) : active ? (
+                <Loader2 size={16} className="animate-spin text-theme-accent shrink-0" />
+              ) : (
+                <Circle size={16} className="shrink-0" />
+              )}
+              <span className={active ? "font-medium" : ""}>{step}</span>
             </div>
           )
         })}

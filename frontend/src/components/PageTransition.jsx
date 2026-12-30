@@ -1,17 +1,17 @@
-import { motion } from "framer-motion";
+import { motion } from "framer-motion"
 
 const PageTransition = ({ children }) => {
   return (
     <motion.div
-      initial={{ opacity: 0, y: 5 }}
+      initial={{ opacity: 0, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -5 }}
-      transition={{ duration: 0.2, ease: "easeOut" }}
-      className="w-full h-full"
+      exit={{ opacity: 0, y: -4 }}
+      transition={{ duration: 0.18, ease: "easeOut" }}
+      className="w-full min-h-full"
     >
       {children}
     </motion.div>
-  );
-};
+  )
+}
 
-export default PageTransition;
+export default PageTransition

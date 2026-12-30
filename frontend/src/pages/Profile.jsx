@@ -1,20 +1,39 @@
-import React, { useState, useEffect, useRef } from "react";
-import { User, Mail, Briefcase, Camera, Shield, Bell, Save, Trash2, Sliders, LogOut, CheckCircle, UploadCloud, Download, Lock, FileText } from "lucide-react";
-import { useAuth } from "../context/AuthContext";
-import toast from "react-hot-toast";
-import api from "../services/api";
-import { useNavigate } from "react-router-dom";
+import React, { useState, useEffect, useRef } from "react"
+import {
+  User,
+  Mail,
+  Briefcase,
+  Camera,
+  Shield,
+  Bell,
+  Save,
+  Trash2,
+  Sliders,
+  LogOut,
+  Download,
+  Lock,
+  FileText,
+  CheckCircle2,
+  Loader2,
+  X,
+} from "lucide-react"
+import { useAuth } from "../context/AuthContext"
+import toast from "react-hot-toast"
+import api, { API_BASE_URL } from "../services/api"
+import { useNavigate } from "react-router-dom"
+import ConfirmModal from "../components/ConfirmModal"
 
 export default function Profile() {
-  const { user, logout, token } = useAuth();
-  const navigate = useNavigate();
-  const fileInputRef = useRef(null);
-  
-  const [activeTab, setActiveTab] = useState("personal");
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  
-  // Data State
+  const { logout, refreshUser } = useAuth()
+  const navigate = useNavigate()
+  const fileInputRef = useRef(null)
+
+  const [activeTab, setActiveTab] = useState("personal")
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false)
+  const [deletingAccount, setDeletingAccount] = useState(false)
+
   const [profile, setProfile] = useState({
     fullname: "",
     email: "",
@@ -25,64 +44,68 @@ export default function Profile() {
     preferred_roles: [],
     preferred_skills: [],
     email_alerts: true,
-    weekly_reports: false
-  });
+    weekly_reports: false,
+  })
 
   const [activity, setActivity] = useState({
     total_analyzed: 0,
     reports_generated: 0,
-    last_login: ""
-  });
+    last_login: "",
+  })
 
-  // Security Form State
   const [passwords, setPasswords] = useState({
     current_password: "",
     new_password: "",
-    confirm_password: ""
-  });
-  
-  // Tag input states
-  const [roleInput, setRoleInput] = useState("");
-  const [skillInput, setSkillInput] = useState("");
+    confirm_password: "",
+  })
 
-  const completionScore = () => {
-    const fields = ['fullname', 'email', 'company', 'job_role', 'bio', 'avatar_url'];
-    const filled = fields.filter(f => profile[f] && profile[f].length > 0).length;
-    return Math.round((filled / fields.length) * 100);
-  };
+  const [roleInput, setRoleInput] = useState("")
+  const [skillInput, setSkillInput] = useState("")
 
   useEffect(() => {
-    fetchProfile();
-    fetchActivity();
-  }, []);
-
-  const fetchProfile = async () => {
-    try {
-      const res = await api.get("/profile/me");
-      setProfile(prev => ({ ...prev, ...res.data }));
-      setLoading(false);
-    } catch (error) {
-      toast.error("Failed to load profile data");
-      setLoading(false);
+    const load = async () => {
+      try {
+        const [profileRes, activityRes] = await Promise.allSettled([
+          api.get("/profile/me"),
+          api.get("/profile/activity"),
+        ])
+        if (profileRes.status === "fulfilled") {
+          setProfile((prev) => ({
+            ...prev,
+            ...profileRes.value.data,
+            preferred_roles: Array.isArray(profileRes.value.data?.preferred_roles)
+              ? profileRes.value.data.preferred_roles
+              : [],
+            preferred_skills: Array.isArray(profileRes.value.data?.preferred_skills)
+              ? profileRes.value.data.preferred_skills
+              : [],
+          }))
+        } else {
+          toast.error("Failed to load profile data.")
+        }
+        if (activityRes.status === "fulfilled") {
+          setActivity(activityRes.value.data)
+        }
+      } finally {
+        setLoading(false)
+      }
     }
-  };
+    load()
+  }, [])
 
-  const fetchActivity = async () => {
-    try {
-      const res = await api.get("/profile/activity");
-      setActivity(res.data);
-    } catch (error) {
-      console.error(error);
-    }
-  };
+  const completionScore = () => {
+    const fields = ["fullname", "email", "company", "job_role", "bio", "avatar_url"]
+    const filled = fields.filter((f) => Boolean(profile[f] && String(profile[f]).trim())).length
+    return Math.round((filled / fields.length) * 100)
+  }
 
   const handleProfileChange = (e) => {
-    const value = e.target.type === "checkbox" ? e.target.checked : e.target.value;
-    setProfile({ ...profile, [e.target.name]: value });
-  };
+    const value = e.target.type === "checkbox" ? e.target.checked : e.target.value
+    setProfile((prev) => ({ ...prev, [e.target.name]: value }))
+  }
 
   const handleSaveProfile = async () => {
-    setSaving(true);
+    setSaving(true)
     try {
       await api.put("/profile/me", {
         fullname: profile.fullname,
@@ -92,485 +115,540 @@ export default function Profile() {
         preferred_roles: profile.preferred_roles,
         preferred_skills: profile.preferred_skills,
         email_alerts: profile.email_alerts,
-        weekly_reports: profile.weekly_reports
-      });
-      toast.success("Profile updated seamlessly!");
-    } catch (error) {
-      toast.error("Error updating profile");
+        weekly_reports: profile.weekly_reports,
+      })
+      toast.success("Profile updated.")
+      refreshUser?.()
+    } catch {
+      toast.error("Unable to update profile.")
     } finally {
-      setSaving(false);
+      setSaving(false)
     }
-  };
+  }
 
   const handleAvatarUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const formData = new FormData();
-    formData.append("file", file);
-
-    const uploadToast = toast.loading("Uploading avatar...");
+    const file = e.target.files?.[0]
+    if (!file) return
+    const formData = new FormData()
+    formData.append("file", file)
+    const toastId = toast.loading("Uploading photo...")
     try {
       const res = await api.post("/profile/avatar", formData, {
-        headers: { "Content-Type": "multipart/form-data" }
-      });
-      setProfile(prev => ({ ...prev, avatar_url: res.data.avatar_url }));
-      toast.success("Avatar updated!", { id: uploadToast });
-      
-      // We will ideally refresh user context here, but for now we rely on the component state
-      // window.location.reload(); // Force header refresh (optional)
-      
-    } catch (error) {
-      toast.error("Upload failed", { id: uploadToast });
+        headers: { "Content-Type": "multipart/form-data" },
+      })
+      setProfile((prev) => ({ ...prev, avatar_url: res.data.avatar_url }))
+      toast.success("Profile photo updated.", { id: toastId })
+      refreshUser?.()
+    } catch {
+      toast.error("Photo upload failed.", { id: toastId })
     }
-  };
+  }
 
   const handleAddTag = (e, type) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      if (type === 'role' && roleInput.trim()) {
-        setProfile({ ...profile, preferred_roles: [...profile.preferred_roles, roleInput.trim()] });
-        setRoleInput("");
-      } else if (type === 'skill' && skillInput.trim()) {
-        setProfile({ ...profile, preferred_skills: [...profile.preferred_skills, skillInput.trim()] });
-        setSkillInput("");
-      }
+    if (e.key !== "Enter") return
+    e.preventDefault()
+    if (type === "role" && roleInput.trim()) {
+      setProfile((prev) => ({
+        ...prev,
+        preferred_roles: [...prev.preferred_roles, roleInput.trim()],
+      }))
+      setRoleInput("")
+    } else if (type === "skill" && skillInput.trim()) {
+      setProfile((prev) => ({
+        ...prev,
+        preferred_skills: [...prev.preferred_skills, skillInput.trim()],
+      }))
+      setSkillInput("")
     }
-  };
+  }
 
   const removeTag = (type, index) => {
-    if (type === 'role') {
-      const newRoles = [...profile.preferred_roles];
-      newRoles.splice(index, 1);
-      setProfile({ ...profile, preferred_roles: newRoles });
-    } else {
-      const newSkills = [...profile.preferred_skills];
-      newSkills.splice(index, 1);
-      setProfile({ ...profile, preferred_skills: newSkills });
-    }
-  };
+    const key = type === "role" ? "preferred_roles" : "preferred_skills"
+    setProfile((prev) => ({
+      ...prev,
+      [key]: prev[key].filter((_, idx) => idx !== index),
+    }))
+  }
 
   const handlePasswordChange = async (e) => {
-    e.preventDefault();
+    e.preventDefault()
     if (passwords.new_password !== passwords.confirm_password) {
-      return toast.error("New passwords do not match!");
+      toast.error("New passwords do not match.")
+      return
     }
-    
-    // Simulating password API for now since backend route wasn't completely fleshed out for password change yet
-    const updateToast = toast.loading("Changing password...");
+    const toastId = toast.loading("Updating password...")
     try {
-      await api.post("/profile/change-password", { 
+      await api.post("/profile/change-password", {
         current_password: passwords.current_password,
-        new_password: passwords.new_password 
-      }); 
-      toast.success("Password changed securely", { id: updateToast });
-      setPasswords({ current_password: "", new_password: "", confirm_password: "" });
+        new_password: passwords.new_password,
+      })
+      toast.success("Password updated.", { id: toastId })
+      setPasswords({ current_password: "", new_password: "", confirm_password: "" })
     } catch (error) {
-      toast.error(error.response?.data?.detail || "Failed to change password", { id: updateToast });
+      toast.error(error.response?.data?.detail || "Failed to update password.", { id: toastId })
     }
-  };
+  }
 
-  const getMissingFields = () => {
-    const fields = [
-      { key: 'bio', label: 'Add a professional bio' },
-      { key: 'avatar_url', label: 'Upload a profile picture' },
-      { key: 'company', label: 'Specify your company' },
-      { key: 'job_role', label: 'Specify your job role' }
-    ];
-    return fields.filter(f => !profile[f.key]);
-  };
+  const handleDeleteAccount = async () => {
+    setDeletingAccount(true)
+    try {
+      await api.delete("/auth/delete-account")
+      setDeleteModalOpen(false)
+      logout()
+      navigate("/login")
+    } catch {
+      toast.error("Failed to delete account.")
+    } finally {
+      setDeletingAccount(false)
+    }
+  }
 
   if (loading) {
     return (
-      <div className="flex-1 flex items-center justify-center min-h-[60vh]">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-pastelBlue"></div>
+      <div className="flex min-h-[50vh] items-center justify-center">
+        <Loader2 size={24} className="animate-spin text-theme-accent" />
       </div>
-    );
+    )
   }
 
-  const score = completionScore();
-  const missing = getMissingFields();
+  const score = completionScore()
+  const tabs = [
+    { id: "personal", label: "Personal Info", icon: User },
+    { id: "preferences", label: "Preferences", icon: Sliders },
+    { id: "notifications", label: "Notifications", icon: Bell },
+    { id: "security", label: "Security", icon: Shield },
+  ]
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6 pb-12 animate-fade-in relative z-10">
-      
-      {/* Dynamic Header Banner */}
-      <div className="bg-white rounded-2xl shadow-[0_2px_15px_-3px_rgba(0,0,0,0.07),0_10px_20px_-2px_rgba(0,0,0,0.04)] border border-slate-100/50 overflow-hidden">
-        <div className="h-32 bg-gradient-to-r from-pastelBlue via-lavender to-softPink opacity-80 backdrop-blur-3xl rounded-t-2xl"></div>
-        <div className="px-8 pb-8 relative">
-          
-          <div className="relative -mt-12 mb-4 inline-block group">
-            <div className="w-24 h-24 rounded-2xl bg-white p-1.5 shadow-sm border border-slate-100 relative overflow-hidden">
+    <div className="mx-auto max-w-[1160px] space-y-6 p-4 sm:p-6 lg:p-8">
+      {/* Header card */}
+      <div className="card p-6 flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="relative shrink-0">
+            <div className="h-16 w-16 rounded-xl border border-theme-border bg-theme-accentSoft flex items-center justify-center overflow-hidden text-theme-accentText">
               {profile.avatar_url ? (
-                <img src={`${import.meta.env.VITE_API_URL || "http://127.0.0.1:8000"}${profile.avatar_url}`} alt="Avatar" className="w-full h-full object-cover rounded-xl" />
+                <img
+                  src={`${API_BASE_URL}${profile.avatar_url}`}
+                  alt={profile.fullname || "Profile avatar"}
+                  className="h-full w-full object-cover"
+                />
               ) : (
-                <div className="w-full h-full rounded-xl bg-gradient-to-br from-mint to-emerald-300 flex items-center justify-center">
-                  <User size={40} className="text-emerald-900 opacity-50" />
-                </div>
+                <User size={28} />
               )}
-              {/* Overlay on hover */}
-              <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center rounded-xl cursor-pointer" onClick={() => fileInputRef.current?.click()}>
-                <UploadCloud size={24} className="text-white" />
-              </div>
             </div>
-            <button 
+            <button
+              type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="absolute bottom-[-8px] right-[-8px] bg-white p-2 rounded-full shadow-md border border-slate-100 text-slate-500 hover:text-pastelBlue transition-colors z-10"
+              aria-label="Upload profile photo"
+              className="absolute -bottom-1.5 -right-1.5 flex h-7 w-7 items-center justify-center rounded-lg border border-theme-border bg-theme-surface text-theme-textSecondary hover:text-theme-accent shadow-subtle transition-colors"
             >
-              <Camera size={16} />
+              <Camera size={13} />
             </button>
-            <input 
-              type="file" 
-              ref={fileInputRef} 
-              className="hidden" 
+            <input
+              type="file"
+              ref={fileInputRef}
+              className="hidden"
               accept="image/*"
               onChange={handleAvatarUpload}
             />
           </div>
-          
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-            <div>
-              <h1 className="text-2xl font-bold text-slate-800">{profile.fullname || "User Profile"}</h1>
-              <p className="text-slate-500 font-medium mt-1">
-                {profile.job_role || "Role Not Set"} {profile.company && `at ${profile.company}`}
-              </p>
-            </div>
-            
-            <div className="flex items-center gap-3">
-              <button onClick={() => {
-                const link = document.createElement('a'); 
-                link.href = `data:text/json;charset=utf-8,${encodeURIComponent(JSON.stringify(profile))}`;
-                link.download = "profile_export.json"; link.click();
-              }} className="flex items-center gap-2 px-4 py-2.5 bg-slate-50 text-slate-600 hover:bg-slate-100 rounded-xl shadow-sm transition-all text-sm font-semibold border border-slate-200">
-                <Download size={16} />
-                Export Data
-              </button>
-              <button 
-                onClick={handleSaveProfile}
-                disabled={saving}
-                className={`flex items-center gap-2 px-6 py-2.5 ${saving ? 'bg-pastelBlue/50' : 'bg-pastelBlue hover:bg-blue-400'} text-white rounded-xl shadow-md shadow-pastelBlue/20 transition-all font-semibold`}
-              >
-                {saving ? "Saving..." : <><Save size={16} /> Save Profile</>}
-              </button>
-            </div>
+
+          <div className="min-w-0">
+            <h2 className="text-[20px] font-semibold text-theme-text truncate">
+              {profile.fullname || "Your Profile"}
+            </h2>
+            <p className="text-[13px] text-theme-textSecondary truncate">
+              {profile.job_role || "Role not set"}
+              {profile.company ? ` at ${profile.company}` : ""}
+            </p>
+            <p className="text-[12px] text-theme-textMuted truncate">{profile.email}</p>
           </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => {
+              const link = document.createElement("a")
+              link.href = `data:text/json;charset=utf-8,${encodeURIComponent(JSON.stringify(profile, null, 2))}`
+              link.download = "profile-export.json"
+              link.click()
+            }}
+            className="btn btn-secondary"
+          >
+            <Download size={14} />
+            Export
+          </button>
+          <button type="button" onClick={handleSaveProfile} disabled={saving} className="btn btn-primary">
+            <Save size={14} />
+            {saving ? "Saving..." : "Save Profile"}
+          </button>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-        
-        {/* Left Nav & Stats */}
-        <div className="md:col-span-1 space-y-6">
-          
-          {/* Profile Completion Card */}
-          <div className="bg-white rounded-2xl shadow-[0_2px_15px_-3px_rgba(0,0,0,0.07)] border border-slate-100/50 p-5">
-            <div className="flex justify-between items-center mb-2">
-              <span className="text-sm font-semibold text-slate-700">Profile Completion</span>
-              <span className="text-sm font-bold text-pastelBlue">{score}%</span>
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-4">
+        {/* Sidebar */}
+        <div className="space-y-4">
+          <div className="card p-4">
+            <div className="flex items-center justify-between text-[12px] mb-2">
+              <span className="font-medium text-theme-text">Profile completion</span>
+              <span className="font-semibold text-theme-accentText tabular-nums">{score}%</span>
             </div>
-            <div className="w-full bg-slate-100 rounded-full h-2 mb-4 overflow-hidden">
-              <div 
-                className={`h-2 rounded-full transition-all duration-1000 ${score === 100 ? 'bg-mint' : 'bg-pastelBlue'}`} 
+            <div className="h-2 w-full rounded-full bg-theme-surfaceMuted overflow-hidden">
+              <div
+                className="h-full rounded-full bg-theme-accent transition-all duration-300"
                 style={{ width: `${score}%` }}
-              ></div>
+              />
             </div>
-            {missing.length > 0 && (
-              <div className="space-y-2 mt-4">
-                <p className="text-xs text-slate-400 font-medium mb-2 uppercase tracking-wider">Suggestions</p>
-                {missing.slice(0, 2).map((m, i) => (
-                  <div key={i} className="flex gap-2 text-xs text-slate-500 items-start">
-                    <div className="w-1.5 h-1.5 rounded-full bg-amber-400 mt-1 flex-shrink-0" />
-                    <p>{m.label}</p>
-                  </div>
-                ))}
-              </div>
-            )}
-            {score === 100 && (
-              <div className="flex items-center gap-2 text-sm text-mint font-medium mt-2 bg-mint/10 px-3 py-2 rounded-lg">
-                <CheckCircle size={16} /> Stellar profile!
-              </div>
-            )}
           </div>
 
-          {/* Navigation */}
-          <div className="bg-white rounded-2xl shadow-[0_2px_15px_-3px_rgba(0,0,0,0.07)] border border-slate-100/50 p-3 flex flex-col gap-1">
-            <button 
-              onClick={() => setActiveTab("personal")}
-              className={`flex items-center gap-3 px-4 py-3 rounded-xl font-medium transition-colors text-sm ${activeTab === "personal" ? "bg-slate-50 text-slate-900 border border-slate-100" : "text-slate-500 hover:bg-slate-50 hover:text-slate-700 border border-transparent"}`}
-            >
-              <User size={18} className={activeTab === "personal" ? "text-pastelBlue" : "text-slate-400"} />
-              Personal Info
-            </button>
-            <button 
-              onClick={() => setActiveTab("preferences")}
-              className={`flex items-center gap-3 px-4 py-3 rounded-xl font-medium transition-colors text-sm ${activeTab === "preferences" ? "bg-slate-50 text-slate-900 border border-slate-100" : "text-slate-500 hover:bg-slate-50 hover:text-slate-700 border border-transparent"}`}
-            >
-              <Sliders size={18} className={activeTab === "preferences" ? "text-mint" : "text-slate-400"} />
-              Recruiter Preferences
-            </button>
-            <button 
-              onClick={() => setActiveTab("notifications")}
-              className={`flex items-center gap-3 px-4 py-3 rounded-xl font-medium transition-colors text-sm ${activeTab === "notifications" ? "bg-slate-50 text-slate-900 border border-slate-100" : "text-slate-500 hover:bg-slate-50 hover:text-slate-700 border border-transparent"}`}
-            >
-              <Bell size={18} className={activeTab === "notifications" ? "text-softPink" : "text-slate-400"} />
-              Notifications
-            </button>
-            <button 
-              onClick={() => setActiveTab("security")}
-              className={`flex items-center gap-3 px-4 py-3 rounded-xl font-medium transition-colors text-sm ${activeTab === "security" ? "bg-slate-50 text-slate-900 border border-slate-100" : "text-slate-500 hover:bg-slate-50 hover:text-slate-700 border border-transparent"}`}
-            >
-              <Shield size={18} className={activeTab === "security" ? "text-lavender" : "text-slate-400"} />
-              Security
-            </button>
-          </div>
+          <nav className="card p-2 space-y-1">
+            {tabs.map((tab) => {
+              const Icon = tab.icon
+              const active = activeTab === tab.id
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition-colors ${
+                    active
+                      ? "bg-theme-accentSoft text-theme-accentText"
+                      : "text-theme-textSecondary hover:bg-theme-hover hover:text-theme-text"
+                  }`}
+                >
+                  <Icon size={15} />
+                  {tab.label}
+                </button>
+              )
+            })}
+          </nav>
 
-          <button onClick={() => { logout(); navigate("/login"); }} className="w-full flex items-center justify-center gap-2 px-4 py-3 text-red-600 hover:bg-red-50 font-semibold rounded-xl transition-colors border border-red-100 text-sm shadow-sm bg-white">
-            <LogOut size={16} /> Logout out of session
+          <button
+            type="button"
+            onClick={() => {
+              logout()
+              navigate("/login")
+            }}
+            className="btn btn-danger w-full justify-center"
+          >
+            <LogOut size={14} />
+            Sign out
           </button>
         </div>
 
-        {/* Right Content Area */}
-        <div className="md:col-span-3">
-          
-          {/* PERSONAL INFO TAB */}
+        {/* Main panel */}
+        <div className="md:col-span-3 space-y-5">
           {activeTab === "personal" && (
-            <div className="space-y-6 animate-fade-in">
-              <div className="bg-white rounded-2xl shadow-[0_2px_15px_-3px_rgba(0,0,0,0.07)] border border-slate-100/50 p-8 space-y-6">
-                <h2 className="text-lg font-bold text-slate-800 mb-2">Personal Information</h2>
-                <p className="text-sm text-slate-500 mb-6 pb-6 border-b border-slate-100">Update your account details and professional identity shown throughout the dashboard.</p>
-                
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  
-                  <div className="space-y-1.5">
-                    <label className="text-sm font-semibold text-slate-700">Full Name</label>
+            <>
+              <div className="card p-6 space-y-5">
+                <div className="border-b border-theme-border pb-4">
+                  <h3 className="text-[15px] font-semibold text-theme-text">Personal Information</h3>
+                  <p className="mt-0.5 text-[12px] text-theme-textSecondary">
+                    Update your identity and role details shown across the workspace.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="label">Full Name</label>
                     <div className="relative">
-                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-                        <User size={16} className="text-slate-400" />
-                      </div>
-                      <input type="text" name="fullname" value={profile.fullname} onChange={handleProfileChange} className="w-full pl-10 pr-4 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-slate-700 focus:outline-none focus:ring-2 focus:ring-pastelBlue/50 transition-all focus:bg-white text-sm" />
+                      <User size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-theme-textSecondary" />
+                      <input
+                        type="text"
+                        name="fullname"
+                        value={profile.fullname || ""}
+                        onChange={handleProfileChange}
+                        className="input pl-9"
+                      />
                     </div>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label className="text-sm font-semibold text-slate-700">Email Address (Read Only)</label>
+                  <div>
+                    <label className="label">Email Address</label>
                     <div className="relative">
-                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-                        <Mail size={16} className="text-slate-400" />
-                      </div>
-                      <input type="email" name="email" value={profile.email} disabled className="w-full pl-10 pr-4 py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-slate-500 cursor-not-allowed text-sm" />
+                      <Mail size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-theme-textSecondary" />
+                      <input
+                        type="email"
+                        name="email"
+                        value={profile.email || ""}
+                        disabled
+                        className="input pl-9"
+                      />
                     </div>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label className="text-sm font-semibold text-slate-700">Company</label>
+                  <div>
+                    <label className="label">Company</label>
                     <div className="relative">
-                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-                        <Briefcase size={16} className="text-slate-400" />
-                      </div>
-                      <input type="text" name="company" placeholder="e.g Acme Corp" value={profile.company} onChange={handleProfileChange} className="w-full pl-10 pr-4 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-slate-700 focus:outline-none focus:ring-2 focus:ring-pastelBlue/50 transition-all focus:bg-white text-sm" />
+                      <Briefcase size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-theme-textSecondary" />
+                      <input
+                        type="text"
+                        name="company"
+                        placeholder="e.g. Acme Corp"
+                        value={profile.company || ""}
+                        onChange={handleProfileChange}
+                        className="input pl-9"
+                      />
                     </div>
                   </div>
 
-                  <div className="space-y-1.5">
-                    <label className="text-sm font-semibold text-slate-700">Job Role</label>
+                  <div>
+                    <label className="label">Job Title</label>
                     <div className="relative">
-                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
-                        <User size={16} className="text-slate-400" />
-                      </div>
-                      <input type="text" name="job_role" placeholder="e.g Senior Tech Recruiter" value={profile.job_role} onChange={handleProfileChange} className="w-full pl-10 pr-4 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-slate-700 focus:outline-none focus:ring-2 focus:ring-pastelBlue/50 transition-all focus:bg-white text-sm" />
+                      <User size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-theme-textSecondary" />
+                      <input
+                        type="text"
+                        name="job_role"
+                        placeholder="e.g. Technical Recruiter"
+                        value={profile.job_role || ""}
+                        onChange={handleProfileChange}
+                        className="input pl-9"
+                      />
                     </div>
                   </div>
                 </div>
 
-                <div className="space-y-1.5 pt-4">
-                  <div className="flex justify-between">
-                    <label className="text-sm font-semibold text-slate-700">Professional Bio</label>
-                    <span className="text-xs text-slate-400 font-medium">{profile.bio ? profile.bio.length : 0}/200</span>
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-[12px] font-medium text-theme-textSecondary">Bio</label>
+                    <span className="text-[11px] text-theme-textMuted">
+                      {(profile.bio || "").length}/200
+                    </span>
                   </div>
-                  <textarea 
+                  <textarea
                     name="bio"
                     value={profile.bio || ""}
                     onChange={handleProfileChange}
                     maxLength={200}
-                    rows={4}
-                    placeholder="Write a short summary about yourself..."
-                    className="w-full p-4 bg-slate-50/50 border border-slate-200 rounded-xl text-slate-700 focus:outline-none focus:ring-2 focus:ring-pastelBlue/50 transition-all focus:bg-white text-sm resize-none"
+                    rows={3}
+                    placeholder="Write a short professional summary..."
+                    className="input resize-none"
                   />
                 </div>
               </div>
 
-              {/* Activity Stats Panel */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6 flex flex-col items-center justify-center text-center">
-                  <div className="w-12 h-12 rounded-xl bg-pastelBlue/10 text-pastelBlue flex items-center justify-center mb-3">
-                    <FileText size={24} />
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div className="card p-5">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-theme-accentSoft text-theme-accentText mb-3">
+                    <FileText size={16} />
                   </div>
-                  <h3 className="text-2xl font-bold text-slate-800">{activity.total_analyzed}</h3>
-                  <p className="text-xs font-semibold text-slate-500 uppercase tracking-widest mt-1">Resumes Analyzed</p>
+                  <p className="text-[22px] font-semibold text-theme-text tabular-nums">
+                    {activity.total_analyzed ?? 0}
+                  </p>
+                  <p className="text-[12px] text-theme-textSecondary">Resumes analyzed</p>
                 </div>
-                <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6 flex flex-col items-center justify-center text-center">
-                  <div className="w-12 h-12 rounded-xl bg-mint/10 text-mint flex items-center justify-center mb-3">
-                    <CheckCircle size={24} />
+                <div className="card p-5">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--success-soft)] text-[var(--success)] mb-3">
+                    <CheckCircle2 size={16} />
                   </div>
-                  <h3 className="text-2xl font-bold text-slate-800">{activity.reports_generated}</h3>
-                  <p className="text-xs font-semibold text-slate-500 uppercase tracking-widest mt-1">Reports Generated</p>
+                  <p className="text-[22px] font-semibold text-theme-text tabular-nums">
+                    {activity.reports_generated ?? 0}
+                  </p>
+                  <p className="text-[12px] text-theme-textSecondary">Reports generated</p>
                 </div>
-                <div className="bg-white rounded-2xl shadow-sm border border-slate-100 p-6 flex flex-col items-center justify-center text-center">
-                  <div className="w-12 h-12 rounded-xl bg-lavender/10 text-lavender flex items-center justify-center mb-3">
-                    <LogOut size={24} />
+                <div className="card p-5">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-theme-surfaceMuted text-theme-textSecondary mb-3">
+                    <User size={16} />
                   </div>
-                  <h3 className="text-sm font-bold text-slate-800 px-2 line-clamp-2">
-                    {activity.last_login ? new Date(activity.last_login).toLocaleString("en-IN", { timeZone: 'Asia/Kolkata', dateStyle:'short', timeStyle:'short' }) : "Just Now"}
-                  </h3>
-                  <p className="text-xs font-semibold text-slate-500 uppercase tracking-widest mt-1">Last Login (IST)</p>
+                  <p className="text-[13px] font-semibold text-theme-text">
+                    {activity.last_login
+                      ? new Date(activity.last_login).toLocaleString(undefined, {
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                        })
+                      : "Active now"}
+                  </p>
+                  <p className="text-[12px] text-theme-textSecondary">Last login</p>
                 </div>
               </div>
-            </div>
+            </>
           )}
 
-          {/* PREFERENCES TAB */}
           {activeTab === "preferences" && (
-            <div className="bg-white rounded-2xl shadow-[0_2px_15px_-3px_rgba(0,0,0,0.07)] border border-slate-100/50 p-8 space-y-8 animate-fade-in">
-              <div>
-                <h2 className="text-lg font-bold text-slate-800 mb-2">Recruitment Preferences</h2>
-                <p className="text-sm text-slate-500 mb-6 pb-6 border-b border-slate-100">Set up tag algorithms to instantly filter matched candidates that fit your company's generic needs.</p>
+            <div className="card p-6 space-y-6">
+              <div className="border-b border-theme-border pb-4">
+                <h3 className="text-[15px] font-semibold text-theme-text">Recruitment Preferences</h3>
+                <p className="mt-0.5 text-[12px] text-theme-textSecondary">
+                  Press Enter after typing to add preferred roles or required technical skills.
+                </p>
               </div>
 
-              {/* Preferred Roles */}
-              <div className="space-y-4">
-                <label className="text-sm font-semibold text-slate-700">Preferred Roles</label>
-                <div className="flex flex-wrap gap-2 mb-3">
+              <div className="space-y-2.5">
+                <label className="label">Preferred Roles</label>
+                <div className="flex flex-wrap gap-2">
                   {profile.preferred_roles.map((role, i) => (
-                    <span key={i} className="px-3 py-1.5 bg-lavender/10 border border-lavender/20 text-lavender rounded-lg text-xs font-semibold flex items-center gap-2 transition-all hover:bg-lavender/20">
+                    <span key={`${role}-${i}`} className="badge badge-accent gap-1.5">
                       {role}
-                      <button onClick={() => removeTag('role', i)} className="hover:text-red-500 transition-colors">×</button>
+                      <button
+                        type="button"
+                        onClick={() => removeTag("role", i)}
+                        aria-label={`Remove ${role}`}
+                        className="hover:text-[var(--error)]"
+                      >
+                        <X size={11} />
+                      </button>
                     </span>
                   ))}
                 </div>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   value={roleInput}
                   onChange={(e) => setRoleInput(e.target.value)}
-                  onKeyDown={(e) => handleAddTag(e, 'role')}
-                  placeholder="Type a role and press Enter (e.g., Frontend Engineer)" 
-                  className="w-full px-4 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-lavender/50"
+                  onKeyDown={(e) => handleAddTag(e, "role")}
+                  placeholder="Type a role and press Enter..."
+                  className="input"
                 />
               </div>
 
-              <div className="bg-slate-50 h-px w-full my-6"></div>
-
-              {/* Preferred Skills */}
-              <div className="space-y-4">
-                <label className="text-sm font-semibold text-slate-700">Crucial Technical Skills</label>
-                <div className="flex flex-wrap gap-2 mb-3">
+              <div className="space-y-2.5">
+                <label className="label">Key Technical Skills</label>
+                <div className="flex flex-wrap gap-2">
                   {profile.preferred_skills.map((skill, i) => (
-                    <span key={i} className="px-3 py-1.5 bg-pastelBlue/10 border border-pastelBlue/20 text-pastelBlue rounded-lg text-xs font-semibold flex items-center gap-2 transition-all hover:bg-pastelBlue/20">
+                    <span key={`${skill}-${i}`} className="badge gap-1.5">
                       {skill}
-                      <button onClick={() => removeTag('skill', i)} className="hover:text-red-500 transition-colors">×</button>
+                      <button
+                        type="button"
+                        onClick={() => removeTag("skill", i)}
+                        aria-label={`Remove ${skill}`}
+                        className="hover:text-[var(--error)]"
+                      >
+                        <X size={11} />
+                      </button>
                     </span>
                   ))}
                 </div>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   value={skillInput}
                   onChange={(e) => setSkillInput(e.target.value)}
-                  onKeyDown={(e) => handleAddTag(e, 'skill')}
-                  placeholder="Type a required technical skill and press Enter (e.g., React, Python)" 
-                  className="w-full px-4 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-slate-700 text-sm focus:outline-none focus:ring-2 focus:ring-pastelBlue/50"
+                  onKeyDown={(e) => handleAddTag(e, "skill")}
+                  placeholder="Type a skill and press Enter..."
+                  className="input"
                 />
               </div>
             </div>
           )}
 
-          {/* NOTIFICATIONS TAB */}
           {activeTab === "notifications" && (
-            <div className="bg-white rounded-2xl shadow-[0_2px_15px_-3px_rgba(0,0,0,0.07)] border border-slate-100/50 p-8 space-y-6 animate-fade-in">
-              <h2 className="text-lg font-bold text-slate-800 mb-2">Notification Settings</h2>
-              <p className="text-sm text-slate-500 mb-6 pb-6 border-b border-slate-100">Control what emails and system alerts you receive from HireSense AI.</p>
-              
-              <div className="space-y-6">
-                <div className="flex items-center justify-between p-4 border border-slate-100 rounded-xl hover:bg-slate-50 transition-colors">
-                  <div>
-                    <h4 className="text-sm font-semibold text-slate-800">Email Alerts</h4>
-                    <p className="text-xs text-slate-500 mt-1">Receive an email instantly when a new High Match candidate is found.</p>
-                  </div>
-                  <label className="relative inline-flex items-center cursor-pointer">
-                    <input type="checkbox" name="email_alerts" checked={profile.email_alerts} onChange={handleProfileChange} className="sr-only peer" />
-                    <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-pastelBlue"></div>
-                  </label>
-                </div>
-
-                <div className="flex items-center justify-between p-4 border border-slate-100 rounded-xl hover:bg-slate-50 transition-colors">
-                  <div>
-                    <h4 className="text-sm font-semibold text-slate-800">Weekly Summary Reports</h4>
-                    <p className="text-xs text-slate-500 mt-1">Receive a digest every Monday summarizing your total pipeline analytics.</p>
-                  </div>
-                  <label className="relative inline-flex items-center cursor-pointer">
-                    <input type="checkbox" name="weekly_reports" checked={profile.weekly_reports} onChange={handleProfileChange} className="sr-only peer" />
-                    <div className="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-lavender"></div>
-                  </label>
-                </div>
+            <div className="card p-6 space-y-4">
+              <div className="border-b border-theme-border pb-4">
+                <h3 className="text-[15px] font-semibold text-theme-text">Notification Preferences</h3>
+                <p className="mt-0.5 text-[12px] text-theme-textSecondary">
+                  Choose which alerts you want delivered to your inbox.
+                </p>
               </div>
+
+              <label className="flex items-center justify-between gap-4 rounded-lg border border-theme-border bg-theme-bg p-4 cursor-pointer">
+                <div>
+                  <p className="text-[13px] font-medium text-theme-text">Email alerts</p>
+                  <p className="text-[12px] text-theme-textSecondary">
+                    Get notified when a high-match analysis finishes.
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  name="email_alerts"
+                  checked={Boolean(profile.email_alerts)}
+                  onChange={handleProfileChange}
+                  className="h-4 w-4 accent-[#9575CD]"
+                />
+              </label>
+
+              <label className="flex items-center justify-between gap-4 rounded-lg border border-theme-border bg-theme-bg p-4 cursor-pointer">
+                <div>
+                  <p className="text-[13px] font-medium text-theme-text">Weekly summary reports</p>
+                  <p className="text-[12px] text-theme-textSecondary">
+                    Receive a digest of pipeline metrics every Monday.
+                  </p>
+                </div>
+                <input
+                  type="checkbox"
+                  name="weekly_reports"
+                  checked={Boolean(profile.weekly_reports)}
+                  onChange={handleProfileChange}
+                  className="h-4 w-4 accent-[#9575CD]"
+                />
+              </label>
             </div>
           )}
 
-          {/* SECURITY TAB */}
           {activeTab === "security" && (
-            <div className="space-y-6 animate-fade-in">
-              <div className="bg-white rounded-2xl shadow-[0_2px_15px_-3px_rgba(0,0,0,0.07)] border border-slate-100/50 p-8 space-y-6">
-                <h2 className="text-lg font-bold text-slate-800 mb-2">Change Password</h2>
-                <p className="text-sm text-slate-500 mb-6 pb-6 border-b border-slate-100">Ensure your account uses a long, strong password to remain secure.</p>
-                
-                <form onSubmit={handlePasswordChange} className="space-y-4 max-w-lg">
-                  <div className="space-y-1.5">
-                    <label className="text-sm font-semibold text-slate-700 block">Current Password</label>
-                    <input 
-                      type="password" 
+            <div className="space-y-5">
+              <div className="card p-6">
+                <div className="border-b border-theme-border pb-4 mb-5">
+                  <h3 className="text-[15px] font-semibold text-theme-text">Change Password</h3>
+                  <p className="mt-0.5 text-[12px] text-theme-textSecondary">
+                    Use a strong password with at least 6 characters.
+                  </p>
+                </div>
+                <form onSubmit={handlePasswordChange} className="max-w-md space-y-4">
+                  <div>
+                    <label className="label">Current Password</label>
+                    <input
+                      type="password"
+                      className="input"
+                      required
                       value={passwords.current_password}
-                      onChange={(e) => setPasswords({...passwords, current_password: e.target.value})}
-                      required
-                      className="w-full px-4 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-slate-700 focus:outline-none focus:ring-2 focus:ring-pastelBlue/50 text-sm"
+                      onChange={(e) => setPasswords({ ...passwords, current_password: e.target.value })}
                     />
                   </div>
-                  <div className="space-y-1.5">
-                    <label className="text-sm font-semibold text-slate-700 block">New Password</label>
-                    <input 
-                      type="password" 
+                  <div>
+                    <label className="label">New Password</label>
+                    <input
+                      type="password"
+                      className="input"
+                      required
                       value={passwords.new_password}
-                      onChange={(e) => setPasswords({...passwords, new_password: e.target.value})}
-                      required
-                      className="w-full px-4 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-slate-700 focus:outline-none focus:ring-2 focus:ring-pastelBlue/50 text-sm"
+                      onChange={(e) => setPasswords({ ...passwords, new_password: e.target.value })}
                     />
                   </div>
-                  <div className="space-y-1.5 mb-6">
-                    <label className="text-sm font-semibold text-slate-700 block">Confirm New Password</label>
-                    <input 
-                      type="password" 
+                  <div>
+                    <label className="label">Confirm New Password</label>
+                    <input
+                      type="password"
+                      className="input"
+                      required
                       value={passwords.confirm_password}
-                      onChange={(e) => setPasswords({...passwords, confirm_password: e.target.value})}
-                      required
-                      className="w-full px-4 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-slate-700 focus:outline-none focus:ring-2 focus:ring-lavender/50 text-sm"
+                      onChange={(e) => setPasswords({ ...passwords, confirm_password: e.target.value })}
                     />
                   </div>
-                  <button type="submit" className="w-full py-2.5 bg-slate-800 hover:bg-slate-900 text-white font-semibold rounded-xl transition-all flex justify-center items-center gap-2 mt-4 text-sm shadow-sm">
-                    <Lock size={16} /> Update Password
+                  <button type="submit" className="btn btn-primary">
+                    <Lock size={14} />
+                    Update Password
                   </button>
                 </form>
               </div>
 
-              {/* Danger Zone */}
-              <div className="bg-red-50/50 rounded-2xl border border-red-100 p-8 space-y-4 shadow-sm">
-                <h3 className="text-lg font-bold text-red-800">Danger Zone</h3>
-                <p className="text-sm text-red-600/80">Permanently delete your account and all associated dashboard metadata. This completely wipes all your resume configurations.</p>
-                <button className="px-6 py-2.5 bg-red-100 hover:bg-red-200 text-red-700 font-semibold rounded-xl transition-all flex items-center gap-2 text-sm">
-                  <Trash2 size={16} /> Delete Account
+              <div className="card border-[var(--error-border)] p-6">
+                <h3 className="text-[15px] font-semibold text-[var(--error)]">Danger Zone</h3>
+                <p className="mt-1 text-[13px] text-theme-textSecondary">
+                  Permanently remove your account and associated workspace settings.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setDeleteModalOpen(true)}
+                  className="btn btn-danger mt-4"
+                >
+                  <Trash2 size={14} />
+                  Delete Account
                 </button>
               </div>
             </div>
           )}
-
         </div>
       </div>
+
+      <ConfirmModal
+        open={deleteModalOpen}
+        title="Delete account permanently"
+        description="This action cannot be undone. Your account credentials and profile preferences will be deleted."
+        confirmLabel="Delete Account"
+        variant="danger"
+        loading={deletingAccount}
+        onConfirm={handleDeleteAccount}
+        onClose={() => setDeleteModalOpen(false)}
+      />
     </div>
-  );
+  )
 }

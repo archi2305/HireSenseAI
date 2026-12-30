@@ -1,157 +1,141 @@
 import React, { useState } from "react"
-import { Search, Target, Zap, ArrowRight, Brain, Briefcase, Filter, Sparkles } from "lucide-react"
-import api from "../services/api"
+import { useNavigate } from "react-router-dom"
+import { Target, Loader2, ArrowRight } from "lucide-react"
+import axios from "axios"
 import toast from "react-hot-toast"
-import CandidateTable from "../components/CandidateTable"
-import { motion, AnimatePresence } from "framer-motion"
-import SectionReveal from "../components/SectionReveal"
+import { API_BASE_URL } from "../services/api"
+import EmptyState from "../components/EmptyState"
 
 export default function CandidateMatching() {
+  const navigate = useNavigate()
   const [jobDescription, setJobDescription] = useState("")
   const [loading, setLoading] = useState(false)
   const [results, setResults] = useState(null)
 
-  const handleMatch = async () => {
-    if (!jobDescription) return toast.error("Intel framework required.")
+  const handleMatch = async (e) => {
+    e.preventDefault()
+    if (!jobDescription.trim()) {
+      toast.error("Please paste a job description to rank candidates.")
+      return
+    }
     setLoading(true)
     try {
       const formData = new FormData()
       formData.append("job_description", jobDescription)
-      const res = await api.post("/candidates/match", formData)
-      setResults(res.data)
-      toast.success("Matching engine synchronized.")
+      const res = await axios.post(`${API_BASE_URL}/candidates/match`, formData)
+      setResults(Array.isArray(res.data) ? res.data : [])
+      toast.success("Candidates ranked by job fit.")
     } catch {
-      toast.error("Deep search failed.")
+      toast.error("Unable to match candidates right now.")
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <div className="p-8 max-w-[1400px] mx-auto w-full space-y-12 font-sans overflow-x-hidden">
-      
-      <SectionReveal direction="down">
-        <div className="flex flex-col gap-2 mb-8">
-           <div className="flex items-center gap-2 text-theme-accent font-black text-[11px] uppercase tracking-[0.2em]">
-              <Target size={14} />
-              <span>Matching Engine</span>
-           </div>
-           <h1 className="text-[32px] font-black text-theme-text tracking-tighter leading-none">
-             Candidate <span className="text-theme-accent">Matching</span>
-           </h1>
-           <p className="text-[14px] text-theme-textSecondary max-w-xl font-medium leading-relaxed">
-             Recursive semantic matching of global talent pools against high-intensity job specifications.
-           </p>
+    <div className="mx-auto max-w-[1320px] space-y-6 p-4 sm:p-6 lg:p-8">
+      <div>
+        <p className="page-eyebrow">Intelligence</p>
+        <h2 className="page-title mt-1">Candidate Matching</h2>
+        <p className="page-subtitle mt-1">
+          Rank your stored resumes against a job description using ATS and semantic similarity scoring.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <form onSubmit={handleMatch} className="card p-5 space-y-4">
+          <div>
+            <label htmlFor="jd-match" className="label">Job Description</label>
+            <textarea
+              id="jd-match"
+              className="input min-h-[280px] resize-y"
+              placeholder="Paste role responsibilities and required skills..."
+              value={jobDescription}
+              onChange={(e) => setJobDescription(e.target.value)}
+            />
+          </div>
+          <button type="submit" disabled={loading} className="btn btn-primary w-full py-2.5">
+            {loading ? (
+              <>
+                <Loader2 size={15} className="animate-spin" />
+                Matching...
+              </>
+            ) : (
+              <>
+                <Target size={15} />
+                Run Match
+              </>
+            )}
+          </button>
+        </form>
+
+        <div className="card overflow-hidden lg:col-span-2">
+          <div className="border-b border-theme-border px-5 py-4 flex items-center justify-between">
+            <h3 className="text-[14px] font-semibold text-theme-text">Ranked Candidates</h3>
+            {results && <span className="badge badge-accent">{results.length} matched</span>}
+          </div>
+
+          {!results ? (
+            <EmptyState
+              icon={Target}
+              title="Ready to rank candidates"
+              description="Paste a job description on the left and click Run Match."
+            />
+          ) : results.length === 0 ? (
+            <EmptyState
+              icon={Target}
+              title="No candidates available"
+              description="Upload and analyze resumes first to compare them against job descriptions."
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="saas-table">
+                <thead>
+                  <tr>
+                    <th>Candidate</th>
+                    <th>Role</th>
+                    <th>Match %</th>
+                    <th>Top Skills</th>
+                    <th className="text-right">Report</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {results.map((item) => (
+                    <tr key={item.id}>
+                      <td className="font-medium">{item.name}</td>
+                      <td className="text-theme-textSecondary">{item.role || "General"}</td>
+                      <td>
+                        <span
+                          className={`badge tabular-nums ${
+                            item.match_percentage >= 80
+                              ? "badge-success"
+                              : item.match_percentage >= 60
+                              ? "badge-warning"
+                              : "badge-error"
+                          }`}
+                        >
+                          {item.match_percentage}%
+                        </span>
+                      </td>
+                      <td className="text-theme-textSecondary text-[12px]">
+                        {(item.skills || []).slice(0, 4).join(", ") || "—"}
+                      </td>
+                      <td className="text-right">
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/results/${item.id}`)}
+                          className="btn btn-secondary px-3 py-1.5 text-[12px]"
+                        >
+                          Open <ArrowRight size={12} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
-      </SectionReveal>
-
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-8 items-stretch">
-        
-        {/* Input Sidebar */}
-        <SectionReveal direction="right" delay={0.2} className="lg:col-span-1 h-full">
-          <div className="linear-card p-6 h-full flex flex-col relative overflow-hidden group border-theme-accent/5">
-            <div className="absolute top-0 right-0 w-24 h-24 bg-theme-accent/5 blur-2xl -mr-12 -mt-12 pointer-events-none group-hover:bg-theme-accent/10 transition-all duration-700" />
-            
-            <div className="space-y-6 relative z-10 flex-1">
-               <div className="space-y-3">
-                  <div className="flex items-center gap-2">
-                     <Target size={14} className="text-theme-accent" />
-                     <h3 className="text-[11px] font-black text-theme-text uppercase tracking-widest opacity-60">Specifications</h3>
-                  </div>
-                  <textarea 
-                    placeholder="Enter protocol requirements..."
-                    className="linear-input w-full min-h-[400px] resize-none bg-theme-bg/50 focus:bg-theme-surface"
-                    value={jobDescription}
-                    onChange={(e) => setJobDescription(e.target.value)}
-                  />
-               </div>
-            </div>
-
-            <div className="pt-6">
-               <button 
-                onClick={handleMatch}
-                disabled={loading}
-                className="linear-btn-primary w-full py-3.5 flex items-center justify-center gap-2 shadow-accent-glow"
-               >
-                 {loading ? (
-                   <>
-                     <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                     <span className="text-[13px] font-black uppercase tracking-widest">Searching...</span>
-                   </>
-                 ) : (
-                   <>
-                     <Zap size={14} fill="white" />
-                     <span className="text-[13px] font-black uppercase tracking-widest">Execute Search</span>
-                   </>
-                 )}
-               </button>
-            </div>
-          </div>
-        </SectionReveal>
-
-        {/* Results Main */}
-        <SectionReveal direction="left" delay={0.4} className="lg:col-span-3 h-full">
-          <div className="linear-card p-4 h-full bg-theme-sidebar/20 relative overflow-hidden flex flex-col min-h-[600px] border-theme-accent/5">
-             <div className="flex items-center justify-between px-4 py-3 border-b border-theme-border bg-theme-sidebar/30 relative z-10">
-                <div className="flex items-center gap-2.5">
-                   <Filter size={14} className="text-theme-accent" />
-                   <h3 className="text-[13px] font-black text-theme-text uppercase tracking-widest">Weighted Matches</h3>
-                </div>
-                {results && (
-                   <span className="text-[11px] font-black text-theme-textSecondary opacity-50 uppercase tracking-widest">
-                     Found {results.length} Intel Points
-                   </span>
-                )}
-             </div>
-
-             <div className="flex-1 flex flex-col">
-                <AnimatePresence mode="wait">
-                   {loading ? (
-                     <motion.div 
-                       key="loading"
-                       initial={{ opacity: 0 }}
-                       animate={{ opacity: 1 }}
-                       exit={{ opacity: 0 }}
-                       className="p-8 space-y-4"
-                     >
-                        {[1,2,3,4,5,6].map(i => (
-                          <div key={i} className="flex gap-4 p-4 rounded-xl border border-theme-border/60 bg-theme-surface animate-pulse">
-                             <div className="w-10 h-10 rounded-lg bg-theme-bg" />
-                             <div className="flex-1 space-y-2 py-1">
-                                <div className="h-3 bg-theme-bg rounded w-32" />
-                                <div className="h-2 bg-theme-bg rounded w-full" />
-                             </div>
-                          </div>
-                        ))}
-                     </motion.div>
-                   ) : results ? (
-                     <motion.div 
-                       key="results"
-                       initial={{ opacity: 0, y: 10 }}
-                       animate={{ opacity: 1, y: 0 }}
-                       className="p-0 h-full"
-                     >
-                        <CandidateTable limit={10} hideFilters={true} />
-                     </motion.div>
-                   ) : (
-                     <motion.div 
-                       key="empty"
-                       initial={{ opacity: 0 }}
-                       animate={{ opacity: 1 }}
-                       className="flex-1 flex flex-col items-center justify-center p-20 gap-4 opacity-30"
-                     >
-                        <Brain size={64} className="mb-2" />
-                        <div className="text-center">
-                           <p className="text-[14px] font-bold tracking-tighter uppercase mb-1">Awaiting Intel injection</p>
-                           <p className="text-[11px] font-medium italic">Initialize search for high-fidelity candidate matching.</p>
-                        </div>
-                     </motion.div>
-                   )}
-                </AnimatePresence>
-             </div>
-          </div>
-        </SectionReveal>
-
       </div>
     </div>
   )

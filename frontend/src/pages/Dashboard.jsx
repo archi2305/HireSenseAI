@@ -1,179 +1,519 @@
 import { useEffect, useMemo, useState } from "react"
 import { useNavigate } from "react-router-dom"
-import { CheckCircle, FileCheck, TrendingUp, Zap } from "lucide-react"
 import axios from "axios"
-import { motion } from "framer-motion"
+import {
+  FileText,
+  TrendingUp,
+  CheckCircle2,
+  AlertCircle,
+  Upload,
+  FilePenLine,
+  MessageSquare,
+  ArrowRight,
+  BarChart3,
+  Lightbulb,
+} from "lucide-react"
 import AnalyticsCharts from "../components/AnalyticsCharts"
+import EmptyState from "../components/EmptyState"
+import { API_BASE_URL } from "../services/api"
 import { useAnalysis } from "../context/AnalysisContext"
-import { fetchAnalysesHistory } from "../services/analysisService"
 
-const API_BASE = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000"
+function scoreBadgeClass(score) {
+  if (score >= 80) return "badge-success"
+  if (score >= 60) return "badge-warning"
+  return "badge-error"
+}
+
+function formatDate(dateString) {
+  if (!dateString) return "—"
+  const parsed = new Date(dateString)
+  if (Number.isNaN(parsed.getTime())) return String(dateString)
+  return parsed.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
+}
 
 export default function Dashboard() {
   const navigate = useNavigate()
-  const { recentSearches, setHistory } = useAnalysis()
-  const [stats, setStats] = useState({
-    total_resumes: 0,
-    avg_score: 0,
-    total_analyses: 0,
-    active_jobs: 0,
-  })
-  const [statsLoading, setStatsLoading] = useState(true)
+  const { setHistory } = useAnalysis()
+
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(null)
+  const [overview, setOverview] = useState({ total_resumes: 0, avg_score: 0, recent_matches: 0 })
+  const [trend, setTrend] = useState([])
+  const [scores, setScores] = useState([])
+  const [skills, setSkills] = useState([])
+  const [candidates, setCandidates] = useState([])
+  const [analyses, setAnalyses] = useState([])
 
   useEffect(() => {
-    const loadStats = async () => {
+    let cancelled = false
+
+    const loadDashboard = async () => {
+      setLoading(true)
+      setError(null)
       try {
-        const response = await axios.get(`${API_BASE}/dashboard`)
-        setStats((prev) => ({ ...prev, ...response.data }))
-      } catch (error) {
-        console.error("Failed to load dashboard stats", error)
-        setStats({
-          total_resumes: 0,
-          avg_score: 72,
-          total_analyses: 0,
-          active_jobs: 1,
-        })
-      } finally {
-        setStatsLoading(false)
-      }
-    }
-    loadStats()
-  }, [])
+        const [overviewRes, trendRes, scoresRes, skillsRes, candidatesRes, analysesRes] =
+          await Promise.all([
+            axios.get(`${API_BASE_URL}/analytics/overview`),
+            axios.get(`${API_BASE_URL}/analytics/trend`),
+            axios.get(`${API_BASE_URL}/analytics/scores`),
+            axios.get(`${API_BASE_URL}/analytics/skills`),
+            axios.get(`${API_BASE_URL}/candidates`),
+            axios.get(`${API_BASE_URL}/analyses`),
+          ])
 
-  useEffect(() => {
-    const loadHistory = async () => {
-      const records = await fetchAnalysesHistory()
-      if (Array.isArray(records) && records.length > 0) {
-        setHistory(records)
+        if (cancelled) return
+
+        setOverview({
+          total_resumes: Number(overviewRes.data?.total_resumes ?? 0),
+          avg_score: Number(overviewRes.data?.avg_score ?? 0),
+          recent_matches: Number(overviewRes.data?.recent_matches ?? 0),
+        })
+        setTrend(Array.isArray(trendRes.data) ? trendRes.data : [])
+        setScores(Array.isArray(scoresRes.data) ? scoresRes.data : [])
+        setSkills(Array.isArray(skillsRes.data) ? skillsRes.data : [])
+        setCandidates(Array.isArray(candidatesRes.data) ? candidatesRes.data : [])
+        const nextAnalyses = Array.isArray(analysesRes.data) ? analysesRes.data : []
+        setAnalyses(nextAnalyses)
+        if (nextAnalyses.length > 0) setHistory(nextAnalyses)
+      } catch (err) {
+        if (!cancelled) {
+          console.error("Dashboard load error:", err)
+          setError("Unable to load live analytics from the backend API.")
+        }
+      } finally {
+        if (!cancelled) setLoading(false)
       }
     }
-    loadHistory()
+
+    loadDashboard()
+    return () => {
+      cancelled = true
+    }
   }, [setHistory])
 
-  const cardItems = useMemo(
-    () => [
-      {
-        title: "Processed Files",
-        value: stats.total_resumes ?? 0,
-        icon: FileCheck,
-        color: "#6366f1",
-        onClick: () => navigate("/history"),
-      },
-      {
-        title: "Match Rate",
-        value: `${Math.round(stats.avg_score ?? 0)}%`,
-        icon: TrendingUp,
-        color: "#10b981",
-        onClick: () => navigate("/history"),
-      },
-      {
-        title: "AI Accuracy",
-        value: `${Math.round((stats.avg_score ?? 0) * 0.96)}%`,
-        icon: CheckCircle,
-        color: "#f59e0b",
-        onClick: () => navigate("/history"),
-      },
-      {
-        title: "Active Pipelines",
-        value: stats.active_jobs ?? 0,
-        icon: Zap,
-        color: "#3b82f6",
-        onClick: () => navigate("/analyzer"),
-      },
-    ],
-    [navigate, stats]
-  )
+  // Real matched and missing skills aggregated from backend candidates
+  const skillBreakdown = useMemo(() => {
+    const matchedMap = new Map()
+    const missingMap = new Map()
+
+    candidates.forEach((c) => {
+      ;(c.skills || []).forEach((s) => {
+        const key = String(s || "").trim().toLowerCase()
+        if (key) matchedMap.set(key, (matchedMap.get(key) || 0) + 1)
+      })
+      ;(c.missing_skills || []).forEach((s) => {
+        const key = String(s || "").trim().toLowerCase()
+        if (key) missingMap.set(key, (missingMap.get(key) || 0) + 1)
+      })
+    })
+
+    const topMatched = [...matchedMap.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([name, count]) => ({ name, count }))
+
+    const topMissing = [...missingMap.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 6)
+      .map(([name, count]) => ({ name, count }))
+
+    return {
+      topMatched,
+      topMissing,
+      uniqueMissingCount: missingMap.size,
+      maxMatched: topMatched[0]?.count || 1,
+      maxMissing: topMissing[0]?.count || 1,
+    }
+  }, [candidates])
+
+  // Personalized recommendations derived strictly from actual backend records
+  const recommendations = useMemo(() => {
+    if (candidates.length === 0) {
+      return [
+        {
+          title: "Analyze your first resume",
+          description: "Upload a PDF or DOCX resume to calculate your ATS score and detect skill gaps.",
+          actionLabel: "Open Analyzer",
+          to: "/analyzer",
+        },
+      ]
+    }
+
+    const items = []
+    if (skillBreakdown.topMissing.length > 0) {
+      const gapNames = skillBreakdown.topMissing
+        .slice(0, 3)
+        .map((g) => g.name)
+        .join(", ")
+      items.push({
+        title: "Address top missing skills",
+        description: `Across your analyses, the most frequent gaps are: ${gapNames}.`,
+        actionLabel: "View Analytics",
+        to: "/analytics",
+      })
+    }
+
+    const lowest = [...candidates].sort((a, b) => (a.ats_score || 0) - (b.ats_score || 0))[0]
+    if (lowest && Number(lowest.ats_score || 0) < 80) {
+      items.push({
+        title: `Improve "${lowest.name}"`,
+        description: `Currently scoring ${lowest.ats_score}% for ${lowest.role || "the target role"}. Review missing keywords and rewrite bullet points.`,
+        actionLabel: "Open Report",
+        to: `/results/${lowest.id}`,
+      })
+    }
+
+    const highest = [...candidates].sort((a, b) => (b.ats_score || 0) - (a.ats_score || 0))[0]
+    if (highest) {
+      items.push({
+        title: "Draft a tailored cover letter",
+        description: `Use your strongest resume (${highest.name}, ${highest.ats_score}%) to generate a role-aligned cover letter.`,
+        actionLabel: "Generate Letter",
+        to: "/cover-letter",
+      })
+    }
+
+    return items.slice(0, 3)
+  }, [candidates, skillBreakdown])
+
+  const metrics = [
+    {
+      label: "Total Resumes",
+      value: overview.total_resumes,
+      hint: "Stored analyses",
+      icon: FileText,
+      to: "/resumes",
+    },
+    {
+      label: "Average ATS Score",
+      value: `${Math.round(overview.avg_score)}%`,
+      hint: overview.total_resumes > 0 ? "Mean across all runs" : "No scores yet",
+      icon: TrendingUp,
+      to: "/analytics",
+    },
+    {
+      label: "Strong Matches (80%+)",
+      value: overview.recent_matches,
+      hint: "Shortlist-ready resumes",
+      icon: CheckCircle2,
+      to: "/history",
+    },
+    {
+      label: "Unique Skill Gaps",
+      value: skillBreakdown.uniqueMissingCount,
+      hint: "Missing skills tracked",
+      icon: AlertCircle,
+      to: "/analytics",
+    },
+  ]
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35, ease: "easeOut" }}
-      style={{ padding: "32px 40px", maxWidth: 1320, margin: "0 auto", display: "grid", gap: 20 }}
-    >
-      <motion.div
-        className="card card-lift glow-card"
-        whileHover={{ y: -2 }}
-        transition={{ duration: 0.2 }}
-        style={{ padding: 16, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}
-      >
+    <div className="mx-auto max-w-[1360px] space-y-6 p-4 sm:p-6 lg:p-8">
+      {/* Header + Quick Actions */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p style={{ margin: 0, fontWeight: 700, fontSize: 14 }}>Start a new resume analysis</p>
-          <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--text-2)" }}>Upload from analyzer for the full guided flow.</p>
-        </div>
-        <button className="btn btn-primary btn-glow" onClick={() => navigate("/analyzer")}>Upload Resume</button>
-      </motion.div>
-
-      <motion.div
-        className="card card-lift glow-card"
-        initial={{ opacity: 0, y: 14 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35, delay: 0.05 }}
-        style={{ padding: 24, display: "flex", justifyContent: "space-between", gap: 16, alignItems: "center", flexWrap: "wrap" }}
-      >
-        <div>
-          <p style={{ fontSize: 11, fontWeight: 800, color: "var(--accent)", textTransform: "uppercase", letterSpacing: ".09em", marginBottom: 6 }}>
-            Dashboard Overview
+          <p className="page-eyebrow">Overview</p>
+          <h2 className="page-title mt-1">Recruitment Intelligence</h2>
+          <p className="page-subtitle mt-1">
+            Live metrics, ATS score trends, and skill gap insights from your analyzed resumes.
           </p>
-          <h1 className="text-gradient-brand" style={{ margin: 0, fontSize: 32, fontWeight: 900, letterSpacing: "-0.02em" }}>
-            Hiring Intelligence Console
-          </h1>
-          <p style={{ marginTop: 8, color: "var(--text-2)", fontSize: 14 }}>Overview metrics, performance trends, and recent resume activity.</p>
         </div>
-        <button className="btn btn-secondary" onClick={() => navigate("/history")}>View History</button>
-      </motion.div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 14 }}>
-        {cardItems.map((item) => (
-          <motion.button
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
             type="button"
-            key={item.title}
-            className="card card-lift"
-            onClick={item.onClick}
-            whileHover={{ y: -5, scale: 1.01 }}
-            whileTap={{ scale: 0.99 }}
-            style={{ padding: 18, textAlign: "left", cursor: "pointer" }}
+            onClick={() => navigate("/assistant")}
+            className="btn btn-secondary"
           >
-            <div style={{ width: 34, height: 34, borderRadius: 10, background: `${item.color}20`, color: item.color, display: "grid", placeItems: "center", marginBottom: 12 }}>
-              <item.icon size={16} />
+            <MessageSquare size={15} />
+            AI Assistant
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate("/cover-letter")}
+            className="btn btn-secondary"
+          >
+            <FilePenLine size={15} />
+            Cover Letter
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate("/analyzer")}
+            className="btn btn-primary"
+          >
+            <Upload size={15} />
+            Analyze Resume
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-lg border border-[var(--error-border)] bg-[var(--error-soft)] px-4 py-3 text-[13px] text-[var(--error)]">
+          {error}
+        </div>
+      )}
+
+      {/* KPI Metric Cards */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {metrics.map((metric) => {
+          const Icon = metric.icon
+          return (
+            <button
+              key={metric.label}
+              type="button"
+              onClick={() => navigate(metric.to)}
+              className="card card-interactive p-5 text-left"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[12px] font-medium text-theme-textSecondary">{metric.label}</p>
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-theme-accentSoft text-theme-accentText">
+                  <Icon size={16} />
+                </div>
+              </div>
+              {loading ? (
+                <div className="skeleton mt-3 h-8 w-20" />
+              ) : (
+                <p className="mt-3 text-[28px] font-semibold tracking-tight text-theme-text tabular-nums leading-none">
+                  {metric.value}
+                </p>
+              )}
+              <p className="mt-2 text-[12px] text-theme-textSecondary">{metric.hint}</p>
+            </button>
+          )
+        })}
+      </div>
+
+      {/* Charts */}
+      {loading ? (
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          <div className="card p-5">
+            <div className="skeleton h-[280px] w-full" />
+          </div>
+          <div className="card p-5">
+            <div className="skeleton h-[280px] w-full" />
+          </div>
+        </div>
+      ) : (
+        <AnalyticsCharts trend={trend} scores={scores} skills={skills} showSkills={false} compact />
+      )}
+
+      {/* Matched vs Missing Skills Visualization */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <div className="card p-5">
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <h3 className="text-[14px] font-semibold text-theme-text">Top Matched Skills</h3>
+              <p className="text-[12px] text-theme-textSecondary">
+                Skills consistently present in your resumes
+              </p>
             </div>
-            <p style={{ margin: 0, fontSize: 11, fontWeight: 700, color: "var(--text-2)", textTransform: "uppercase", letterSpacing: ".08em" }}>
-              {item.title}
-            </p>
-            <p style={{ margin: "6px 0 0", fontSize: 28, fontWeight: 900 }}>{item.value}</p>
-          </motion.button>
-        ))}
-      </div>
+            <span className="badge badge-success">{skillBreakdown.topMatched.length} shown</span>
+          </div>
 
-      <div className="card card-lift" style={{ padding: 16 }}>
-        {statsLoading ? (
-          <div className="skeleton" style={{ height: 260 }} />
-        ) : (
-          <AnalyticsCharts showSkills={false} />
-        )}
-      </div>
-
-      <div className="card card-lift" style={{ padding: 16 }}>
-        <p style={{ margin: "0 0 10px", fontWeight: 800 }}>Recent activity</p>
-        <div style={{ display: "grid", gap: 8 }}>
-          {recentSearches.length === 0 ? (
-            <p style={{ margin: 0, fontSize: 13, color: "var(--text-2)" }}>No data yet. Upload your first resume.</p>
+          {loading ? (
+            <div className="space-y-3">
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} className="skeleton h-6 w-full" />
+              ))}
+            </div>
+          ) : skillBreakdown.topMatched.length === 0 ? (
+            <EmptyState
+              icon={CheckCircle2}
+              title="No matched skills yet"
+              description="Analyze resumes to track your strongest skills."
+            />
           ) : (
-            recentSearches.map((item) => (
-              <button
-                type="button"
-                key={item.id}
-                onClick={() => navigate(`/results/${item.id}`)}
-                className="card card-lift"
-                style={{ padding: "10px 12px", textAlign: "left", display: "flex", justifyContent: "space-between", alignItems: "center" }}
-              >
-                <span style={{ fontSize: 13, fontWeight: 600 }}>{item.resume_name || "Untitled Resume"}</span>
-                <span style={{ fontSize: 12, color: "var(--text-2)" }}>{item.ats_score ?? 0}%</span>
-              </button>
-            ))
+            <div className="space-y-3">
+              {skillBreakdown.topMatched.map((item) => (
+                <div key={item.name} className="space-y-1">
+                  <div className="flex items-center justify-between text-[13px]">
+                    <span className="font-medium capitalize text-theme-text">{item.name}</span>
+                    <span className="text-[12px] text-theme-textSecondary tabular-nums">
+                      {item.count} {item.count === 1 ? "resume" : "resumes"}
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-theme-surfaceMuted overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[var(--success)] transition-all duration-300"
+                      style={{ width: `${Math.max(8, (item.count / skillBreakdown.maxMatched) * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="card p-5">
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <h3 className="text-[14px] font-semibold text-theme-text">Most Missing Skills</h3>
+              <p className="text-[12px] text-theme-textSecondary">
+                Skill gaps lowering ATS match rates
+              </p>
+            </div>
+            <span className="badge badge-warning">{skillBreakdown.topMissing.length} shown</span>
+          </div>
+
+          {loading ? (
+            <div className="space-y-3">
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} className="skeleton h-6 w-full" />
+              ))}
+            </div>
+          ) : skillBreakdown.topMissing.length === 0 ? (
+            <EmptyState
+              icon={AlertCircle}
+              title="No missing skills tracked"
+              description="Missing skill gaps from future analyses will appear here."
+            />
+          ) : (
+            <div className="space-y-3">
+              {skillBreakdown.topMissing.map((item) => (
+                <div key={item.name} className="space-y-1">
+                  <div className="flex items-center justify-between text-[13px]">
+                    <span className="font-medium capitalize text-theme-text">{item.name}</span>
+                    <span className="text-[12px] text-theme-textSecondary tabular-nums">
+                      {item.count} {item.count === 1 ? "resume" : "resumes"}
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-theme-surfaceMuted overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-theme-accent transition-all duration-300"
+                      style={{ width: `${Math.max(8, (item.count / skillBreakdown.maxMissing) * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
         </div>
       </div>
-    </motion.div>
+
+      {/* Recent Analyses Table + Personalized Recommendations */}
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-3">
+        <div className="card overflow-hidden xl:col-span-2">
+          <div className="flex items-center justify-between border-b border-theme-border px-5 py-4">
+            <div>
+              <h3 className="text-[14px] font-semibold text-theme-text">Recent Analyses</h3>
+              <p className="text-[12px] text-theme-textSecondary">Latest resume evaluations</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate("/history")}
+              className="btn btn-ghost text-[12px]"
+            >
+              View all
+              <ArrowRight size={14} />
+            </button>
+          </div>
+
+          {loading ? (
+            <div className="p-5 space-y-3">
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} className="skeleton h-10 w-full" />
+              ))}
+            </div>
+          ) : analyses.length === 0 ? (
+            <EmptyState
+              icon={BarChart3}
+              title="No analyses yet"
+              description="Upload your first resume in the Analyzer to view ATS scores and history here."
+              action={
+                <button
+                  type="button"
+                  onClick={() => navigate("/analyzer")}
+                  className="btn btn-primary"
+                >
+                  <Upload size={14} />
+                  Upload Resume
+                </button>
+              }
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="saas-table">
+                <thead>
+                  <tr>
+                    <th>Resume</th>
+                    <th>Target Role</th>
+                    <th>ATS Score</th>
+                    <th>Date</th>
+                    <th className="text-right">Report</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {analyses.slice(0, 6).map((item) => {
+                    const score = Number(item.ats_score ?? 0)
+                    return (
+                      <tr key={item.id}>
+                        <td className="font-medium max-w-[220px] truncate">
+                          {item.resume_name || "Untitled Resume"}
+                        </td>
+                        <td className="text-theme-textSecondary">
+                          {item.job_role || "General"}
+                        </td>
+                        <td>
+                          <span className={`badge tabular-nums ${scoreBadgeClass(score)}`}>
+                            {score}%
+                          </span>
+                        </td>
+                        <td className="text-theme-textSecondary whitespace-nowrap">
+                          {formatDate(item.date || item.created_at)}
+                        </td>
+                        <td className="text-right">
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/results/${item.id}`)}
+                            className="btn btn-secondary px-3 py-1.5 text-[12px]"
+                          >
+                            Open
+                          </button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        {/* Personalized Recommendations */}
+        <div className="card p-5 flex flex-col">
+          <div className="mb-4 flex items-center gap-2">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-theme-accentSoft text-theme-accentText">
+              <Lightbulb size={16} />
+            </div>
+            <div>
+              <h3 className="text-[14px] font-semibold text-theme-text">Recommendations</h3>
+              <p className="text-[12px] text-theme-textSecondary">Based on your latest results</p>
+            </div>
+          </div>
+
+          <div className="flex-1 space-y-3">
+            {recommendations.map((rec) => (
+              <div
+                key={rec.title}
+                className="rounded-lg border border-theme-border bg-theme-bg p-3.5"
+              >
+                <p className="text-[13px] font-medium text-theme-text">{rec.title}</p>
+                <p className="mt-1 text-[12px] leading-relaxed text-theme-textSecondary">
+                  {rec.description}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => navigate(rec.to)}
+                  className="mt-2.5 inline-flex items-center gap-1 text-[12px] font-medium text-theme-accentText hover:underline"
+                >
+                  {rec.actionLabel}
+                  <ArrowRight size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
   )
 }

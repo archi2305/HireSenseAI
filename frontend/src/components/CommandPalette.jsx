@@ -2,81 +2,101 @@ import React, { useState, useEffect, useRef, useCallback } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import { useNavigate } from "react-router-dom"
 import {
-  Search, LayoutDashboard, FileText, Settings,
-  History, Zap, ArrowRight, User, X
+  Search,
+  LayoutDashboard,
+  FileSearch,
+  FolderOpen,
+  History,
+  BarChart3,
+  MessageSquare,
+  FilePenLine,
+  Settings,
+  User,
+  ArrowRight,
+  X,
+  Upload,
 } from "lucide-react"
 import { useDashboard } from "../context/DashboardContext"
 
 const PAGES = [
-  { id:"dashboard", label:"Dashboard",      icon:LayoutDashboard, path:"/dashboard",   group:"Pages"   },
-  { id:"analyzer",  label:"Analyzer",       icon:FileText,         path:"/analyzer",    group:"Pages"   },
-  { id:"history",   label:"History",         icon:History,          path:"/history",     group:"Pages"   },
-  { id:"settings",  label:"Preferences",     icon:Settings,         path:"/preferences", group:"Pages"   },
-  { id:"profile",   label:"Profile",         icon:User,             path:"/profile",     group:"Pages"   },
+  { id: "dashboard", label: "Dashboard", icon: LayoutDashboard, path: "/dashboard", group: "Pages" },
+  { id: "analyzer", label: "Resume Analyzer", icon: FileSearch, path: "/analyzer", group: "Pages" },
+  { id: "resumes", label: "My Resumes", icon: FolderOpen, path: "/resumes", group: "Pages" },
+  { id: "history", label: "Analysis History", icon: History, path: "/history", group: "Pages" },
+  { id: "analytics", label: "ATS Analytics", icon: BarChart3, path: "/analytics", group: "Pages" },
+  { id: "assistant", label: "AI Career Assistant", icon: MessageSquare, path: "/assistant", group: "Pages" },
+  { id: "cover-letter", label: "Cover Letter Generator", icon: FilePenLine, path: "/cover-letter", group: "Pages" },
+  { id: "profile", label: "Profile", icon: User, path: "/profile", group: "Account" },
+  { id: "settings", label: "Settings", icon: Settings, path: "/settings", group: "Account" },
 ]
 
 const ACTIONS = [
-  { id:"upload",    label:"Upload Resume",   icon:Zap,              action:"upload",     group:"Actions" },
-  { id:"history",   label:"Open History",   icon:History,           action:"history",    group:"Actions" },
-]
-
-const COMPONENTS = [
-  { id: "comp-upload", label: "Upload Flow Card", icon: Zap, path: "/dashboard", group: "Components" },
-  { id: "comp-analyzer", label: "Analyzer Form", icon: FileText, path: "/analyzer", group: "Components" },
-  { id: "comp-results", label: "Results Suggestion Cards", icon: History, path: "/history", group: "Components" },
+  { id: "upload", label: "Analyze a new resume", icon: Upload, path: "/analyzer", group: "Quick actions" },
+  { id: "draft-cover", label: "Generate a cover letter", icon: FilePenLine, path: "/cover-letter", group: "Quick actions" },
 ]
 
 export default function CommandPalette({ open, onClose }) {
-  const [query, setQuery]   = useState("")
+  const [query, setQuery] = useState("")
   const [cursor, setCursor] = useState(0)
-  const { candidates }      = useDashboard()
-  const navigate            = useNavigate()
-  const inputRef            = useRef(null)
+  const { candidates } = useDashboard()
+  const navigate = useNavigate()
+  const inputRef = useRef(null)
 
   useEffect(() => {
-    if (open) { setQuery(""); setCursor(0); setTimeout(() => inputRef.current?.focus(), 50) }
+    if (open) {
+      setQuery("")
+      setCursor(0)
+      setTimeout(() => inputRef.current?.focus(), 40)
+    }
   }, [open])
 
-  const candidateItems = candidates
-    .filter(c => c.name?.toLowerCase().includes(query.toLowerCase()))
-    .slice(0, 4)
-    .map(c => ({
-      id: c.id,
-      label: c.name,
-      sub: c.email,
-      icon: User,
-      group: "Candidates",
-      score: c.score ?? c.ats_score ?? 0,
+  const q = query.trim().toLowerCase()
+
+  const candidateItems = (Array.isArray(candidates) ? candidates : [])
+    .filter((c) => !q || `${c.name || ""} ${c.role || ""}`.toLowerCase().includes(q))
+    .slice(0, q ? 5 : 3)
+    .map((c) => ({
+      id: `resume-${c.id}`,
+      label: c.name || "Untitled Resume",
+      sub: c.role || "General",
+      icon: FolderOpen,
+      group: "Recent analyses",
+      path: `/results/${c.id}`,
+      score: c.ats_score,
     }))
 
-  const pageItems = PAGES.filter(p =>
-    p.label.toLowerCase().includes(query.toLowerCase())
+  const pageItems = PAGES.filter((p) => !q || p.label.toLowerCase().includes(q))
+  const actionItems = ACTIONS.filter((a) => !q || a.label.toLowerCase().includes(q))
+
+  const allItems = [...actionItems, ...pageItems, ...candidateItems]
+
+  const handleSelect = useCallback(
+    (item) => {
+      if (item.path) navigate(item.path)
+      onClose()
+    },
+    [navigate, onClose]
   )
 
-  const actionItems = ACTIONS.filter(a =>
-    a.label.toLowerCase().includes(query.toLowerCase())
-  )
-  const componentItems = COMPONENTS.filter(c =>
-    c.label.toLowerCase().includes(query.toLowerCase())
-  )
-
-  const allItems = [...candidateItems, ...pageItems, ...actionItems, ...componentItems]
-
-  const handleSelect = useCallback((item) => {
-    if (item.path)   { navigate(item.path); onClose() }
-    else if (item.action === "upload")  { navigate("/analyzer"); onClose() }
-    else if (item.action === "history") { navigate("/history"); onClose() }
-    else onClose()
-  }, [navigate, onClose])
-
-  // Keyboard navigation
   useEffect(() => {
     if (!open) return
     const handler = (e) => {
-      if (e.key === "Escape")     { onClose(); return }
-      if (e.key === "ArrowDown")  { e.preventDefault(); setCursor(c => Math.min(c+1, allItems.length-1)) }
-      if (e.key === "ArrowUp")    { e.preventDefault(); setCursor(c => Math.max(c-1, 0)) }
-      if (e.key === "Enter" && allItems[cursor]) { handleSelect(allItems[cursor]) }
+      if (e.key === "Escape") {
+        onClose()
+        return
+      }
+      if (e.key === "ArrowDown") {
+        e.preventDefault()
+        setCursor((c) => Math.min(c + 1, Math.max(0, allItems.length - 1)))
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault()
+        setCursor((c) => Math.max(c - 1, 0))
+      }
+      if (e.key === "Enter" && allItems[cursor]) {
+        e.preventDefault()
+        handleSelect(allItems[cursor])
+      }
     }
     window.addEventListener("keydown", handler)
     return () => window.removeEventListener("keydown", handler)
@@ -91,129 +111,120 @@ export default function CommandPalette({ open, onClose }) {
   return (
     <AnimatePresence>
       {open && (
-        <>
-          {/* Backdrop */}
+        <div className="fixed inset-0 z-[1100] flex items-start justify-center pt-[14vh] px-4">
           <motion.div
-            initial={{ opacity:0 }} animate={{ opacity:1 }} exit={{ opacity:0 }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.14 }}
             onClick={onClose}
-            style={{
-              position:"fixed", inset:0, zIndex:9998,
-              background:"rgba(0,0,0,0.35)", backdropFilter:"blur(6px)"
-            }}
+            className="absolute inset-0 bg-black/45 backdrop-blur-[2px]"
           />
 
-          {/* Palette */}
           <motion.div
-            initial={{ opacity:0, scale:.96, y:-20 }}
-            animate={{ opacity:1, scale:1, y:0 }}
-            exit={{ opacity:0, scale:.96, y:-20 }}
-            transition={{ type:"spring", damping:30, stiffness:360 }}
-            style={{
-              position:"fixed", top:"18%", left:"50%", transform:"translateX(-50%)",
-              width:"min(600px, 94vw)", zIndex:9999,
-              background:"var(--surface)", border:"1px solid var(--border)",
-              borderRadius:20, overflow:"hidden",
-              boxShadow:"0 24px 64px rgba(0,0,0,.2), 0 0 0 1px rgba(0,0,0,.06)"
-            }}
+            initial={{ opacity: 0, scale: 0.97, y: -8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.97, y: -8 }}
+            transition={{ duration: 0.16, ease: "easeOut" }}
+            className="relative z-10 w-full max-w-lg rounded-xl border border-theme-border bg-theme-surface shadow-modal overflow-hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Command palette"
           >
-            {/* Search row */}
-            <div style={{
-              display:"flex", alignItems:"center", gap:12,
-              padding:"14px 18px", borderBottom:"1px solid var(--border)"
-            }}>
-              <Search size={18} style={{ color:"var(--accent)", flexShrink:0 }} />
+            <div className="flex items-center gap-3 border-b border-theme-border px-4 py-3">
+              <Search size={16} className="text-theme-accent shrink-0" />
               <input
                 ref={inputRef}
                 value={query}
-                onChange={e => { setQuery(e.target.value); setCursor(0) }}
-                placeholder="Search pages, candidates, actions…"
-                style={{
-                  flex:1, border:"none", outline:"none", background:"transparent",
-                  fontSize:16, fontWeight:500, color:"var(--text)"
+                onChange={(e) => {
+                  setQuery(e.target.value)
+                  setCursor(0)
                 }}
+                placeholder="Jump to a page, resume, or action..."
+                className="flex-1 bg-transparent text-[14px] text-theme-text placeholder:text-theme-textMuted outline-none"
               />
-              <button onClick={onClose} style={{ background:"var(--bg)", border:"1px solid var(--border)", borderRadius:8, padding:"4px 8px", cursor:"pointer", display:"flex", alignItems:"center" }}>
-                <X size={13} style={{ color:"var(--text-2)" }} />
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close search"
+                className="rounded-md p-1 text-theme-textSecondary hover:bg-theme-hover hover:text-theme-text transition-colors"
+              >
+                <X size={15} />
               </button>
             </div>
 
-            {/* Results */}
-            <div style={{ maxHeight:380, overflowY:"auto", padding:"8px 0" }}>
+            <div className="max-h-[360px] overflow-y-auto py-2">
               {allItems.length === 0 ? (
-                <div style={{ textAlign:"center", padding:"40px 24px", color:"var(--text-2)" }}>
-                  <Search size={28} style={{ margin:"0 auto 12px", opacity:.3 }} />
-                  <p style={{ fontWeight:600, fontSize:14 }}>No results for "{query}"</p>
+                <div className="py-10 text-center text-[13px] text-theme-textSecondary">
+                  No results found for “{query}”.
                 </div>
-              ) : Object.entries(groups).map(([group, items]) => (
-                <div key={group}>
-                  <p style={{
-                    padding:"6px 18px", fontSize:10, fontWeight:800,
-                    color:"var(--text-2)", textTransform:"uppercase", letterSpacing:".1em"
-                  }}>
-                    {group}
-                  </p>
-                  {items.map(item => {
-                    const Icon = item.icon
-                    const isActive = item._idx === cursor
-                    return (
-                      <div
-                        key={item.id}
-                        onClick={() => handleSelect(item)}
-                        onMouseEnter={() => setCursor(item._idx)}
-                        style={{
-                          display:"flex", alignItems:"center", gap:12,
-                          padding:"10px 18px", cursor:"pointer",
-                          background: isActive ? `rgba(99,102,241,.08)` : "transparent",
-                          transition:"background .1s",
-                          borderLeft: isActive ? "3px solid var(--accent)" : "3px solid transparent"
-                        }}
-                      >
-                        <div style={{
-                          width:32, height:32, borderRadius:8, flexShrink:0,
-                          background: isActive ? `rgba(99,102,241,.15)` : "var(--bg)",
-                          border:"1px solid var(--border)",
-                          display:"flex", alignItems:"center", justifyContent:"center"
-                        }}>
-                          <Icon size={14} style={{ color: isActive ? "var(--accent)" : "var(--text-2)" }} />
-                        </div>
-                        <div style={{ flex:1, minWidth:0 }}>
-                          <p style={{ fontWeight:700, fontSize:14, color:"var(--text)", margin:0 }}>{item.label}</p>
-                          {item.sub && <p style={{ fontSize:11, color:"var(--text-2)", margin:0 }}>{item.sub}</p>}
-                        </div>
-                        {item.score !== undefined && (
-                          <span style={{
-                            fontSize:11, fontWeight:800,
-                            color: item.score >= 85 ? "#10b981" : item.score >= 60 ? "#f59e0b" : "#ef4444"
-                          }}>
-                            {item.score}%
-                          </span>
-                        )}
-                        {(item.path || item.action) && (
-                          <ArrowRight size={13} style={{ color:"var(--text-2)", opacity:.4 }} />
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              ))}
+              ) : (
+                Object.entries(groups).map(([group, items]) => (
+                  <div key={group} className="mb-1">
+                    <p className="px-4 py-1.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-theme-textSecondary">
+                      {group}
+                    </p>
+                    {items.map((item) => {
+                      const Icon = item.icon
+                      const isActive = item._idx === cursor
+                      return (
+                        <button
+                          type="button"
+                          key={item.id}
+                          onClick={() => handleSelect(item)}
+                          onMouseEnter={() => setCursor(item._idx)}
+                          className={`flex w-full items-center gap-3 px-4 py-2 text-left transition-colors ${
+                            isActive ? "bg-theme-accentSoft" : "hover:bg-theme-hover"
+                          }`}
+                        >
+                          <div
+                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border ${
+                              isActive
+                                ? "border-[var(--accent-border)] bg-theme-surface text-theme-accentText"
+                                : "border-theme-border bg-theme-surfaceMuted text-theme-textSecondary"
+                            }`}
+                          >
+                            <Icon size={14} />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="text-[13px] font-medium text-theme-text truncate">
+                              {item.label}
+                            </p>
+                            {item.sub && (
+                              <p className="text-[11px] text-theme-textSecondary truncate">
+                                {item.sub}
+                              </p>
+                            )}
+                          </div>
+                          {item.score !== undefined && (
+                            <span
+                              className={`badge ${
+                                item.score >= 80
+                                  ? "badge-success"
+                                  : item.score >= 60
+                                  ? "badge-warning"
+                                  : "badge-error"
+                              }`}
+                            >
+                              {item.score}%
+                            </span>
+                          )}
+                          <ArrowRight size={13} className="text-theme-textMuted shrink-0" />
+                        </button>
+                      )
+                    })}
+                  </div>
+                ))
+              )}
             </div>
 
-            {/* Footer */}
-            <div style={{
-              display:"flex", gap:16, padding:"10px 18px",
-              borderTop:"1px solid var(--border)", background:"var(--bg)",
-            }}>
-              {[["↑↓","Navigate"],["↵","Open"],["Esc","Close"]].map(([key, label]) => (
-                <div key={key} style={{ display:"flex", alignItems:"center", gap:5 }}>
-                  <kbd style={{ background:"var(--surface)", border:"1px solid var(--border)", borderRadius:5, padding:"2px 6px", fontSize:10, fontWeight:700, fontFamily:"monospace" }}>
-                    {key}
-                  </kbd>
-                  <span style={{ fontSize:10, color:"var(--text-2)" }}>{label}</span>
-                </div>
-              ))}
+            <div className="flex items-center gap-4 border-t border-theme-border bg-theme-surfaceMuted px-4 py-2 text-[11px] text-theme-textSecondary">
+              <span>↑↓ Navigate</span>
+              <span>↵ Open</span>
+              <span>Esc Close</span>
             </div>
           </motion.div>
-        </>
+        </div>
       )}
     </AnimatePresence>
   )

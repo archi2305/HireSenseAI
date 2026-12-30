@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useState } from "react"
-import { useLocation } from "react-router-dom"
+import { useLocation, useNavigate } from "react-router-dom"
 import axios from "axios"
-import { Search } from "lucide-react"
+import { Search, ArrowRight, FileText, User } from "lucide-react"
 import EmptyState from "../components/EmptyState"
-
-const API_BASE_URL = import.meta.env.VITE_API_URL || "http://127.0.0.1:8000"
+import { API_BASE_URL } from "../services/api"
 
 const useQuery = () => new URLSearchParams(useLocation().search)
 
 export default function SearchResults() {
+  const navigate = useNavigate()
   const queryParams = useQuery()
   const q = (queryParams.get("q") || "").trim()
   const [candidates, setCandidates] = useState([])
@@ -31,15 +31,14 @@ export default function SearchResults() {
           axios.get(`${API_BASE_URL}/analyses`),
         ])
         if (cancelled) return
-        setCandidates(candidateRes.data || [])
+        setCandidates(Array.isArray(candidateRes.data) ? candidateRes.data : [])
 
         const lower = q.toLowerCase()
-        const filteredAnalyses = (analysesRes.data || []).filter((item) => {
-          const values = [item.resume_name, item.job_role].filter(Boolean).join(" ").toLowerCase()
-          return values.includes(lower)
-        })
+        const filteredAnalyses = (Array.isArray(analysesRes.data) ? analysesRes.data : []).filter(
+          (item) => [item.resume_name, item.job_role].filter(Boolean).join(" ").toLowerCase().includes(lower)
+        )
         setAnalyses(filteredAnalyses)
-      } catch (error) {
+      } catch {
         if (!cancelled) {
           setCandidates([])
           setAnalyses([])
@@ -63,62 +62,116 @@ export default function SearchResults() {
         count.set(key, (count.get(key) || 0) + 1)
       })
     })
-    return [...count.entries()].map(([name, total]) => ({ name, total })).slice(0, 8)
+    return [...count.entries()].map(([name, total]) => ({ name, total })).slice(0, 12)
   }, [candidates])
 
+  const hasResults = candidates.length > 0 || analyses.length > 0 || groupedSkills.length > 0
+
   return (
-    <div style={{ padding: "32px 40px", maxWidth: 1240, margin: "0 auto", display: "grid", gap: 20 }}>
-      <div className="card" style={{ padding: 24 }}>
-        <p style={{ fontSize: 11, fontWeight: 800, color: "var(--accent)", textTransform: "uppercase", letterSpacing: ".09em", marginBottom: 8 }}>
-          Search
+    <div className="mx-auto max-w-[1280px] space-y-6 p-4 sm:p-6 lg:p-8">
+      <div>
+        <p className="page-eyebrow">Search</p>
+        <h2 className="page-title mt-1">Search Results</h2>
+        <p className="page-subtitle mt-1">
+          {q ? (
+            <>
+              Showing matches for <span className="font-medium text-theme-text">“{q}”</span>
+            </>
+          ) : (
+            "Enter a query in the top search bar to find resumes, roles, or skills."
+          )}
         </p>
-        <h1 style={{ margin: 0, fontSize: 30, fontWeight: 900 }}>Search Results</h1>
-        <p style={{ margin: "8px 0 0", color: "var(--text-2)" }}>{q ? `Query: "${q}"` : "Type a query in the global search bar."}</p>
       </div>
 
       {loading ? (
-        <div className="card" style={{ padding: 18 }}>
-          <p style={{ margin: 0, color: "var(--text-2)" }}>Searching...</p>
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="card p-5"><div className="skeleton h-40 w-full" /></div>
+          ))}
         </div>
-      ) : !q || (candidates.length === 0 && analyses.length === 0 && groupedSkills.length === 0) ? (
-        <div className="card" style={{ padding: 18 }}>
+      ) : !q || !hasResults ? (
+        <div className="card p-8">
           <EmptyState
-            title="No results found"
-            description="No data yet. Upload your first resume."
             icon={Search}
+            title="No results found"
+            description={
+              q
+                ? `No candidates, resumes, or skills matched “${q}”.`
+                : "Try searching by resume name, job role, or skill."
+            }
           />
         </div>
       ) : (
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 12 }}>
-          <div className="card" style={{ padding: 16 }}>
-            <h3 style={{ marginTop: 0 }}>Candidates</h3>
-            <ul style={{ margin: 0, paddingLeft: 18 }}>
-              {candidates.slice(0, 8).map((item) => (
-                <li key={`candidate-${item.id}`} style={{ marginBottom: 6 }}>
-                  {item.name} ({item.role || "N/A"})
-                </li>
-              ))}
-            </ul>
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+          <div className="card p-5">
+            <h3 className="text-[14px] font-semibold text-theme-text mb-3">
+              Candidates ({candidates.length})
+            </h3>
+            {candidates.length === 0 ? (
+              <p className="text-[13px] text-theme-textSecondary">No matching candidates.</p>
+            ) : (
+              <ul className="divide-y divide-theme-border">
+                {candidates.slice(0, 8).map((item) => (
+                  <li key={`c-${item.id}`} className="py-2.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <User size={14} className="text-theme-textSecondary shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-[13px] font-medium text-theme-text truncate">{item.name}</p>
+                        <p className="text-[11px] text-theme-textSecondary truncate">{item.role || "General"}</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/results/${item.id}`)}
+                      className="text-theme-accentText hover:underline text-[12px] shrink-0"
+                    >
+                      <ArrowRight size={14} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
-          <div className="card" style={{ padding: 16 }}>
-            <h3 style={{ marginTop: 0 }}>Resumes</h3>
-            <ul style={{ margin: 0, paddingLeft: 18 }}>
-              {analyses.slice(0, 8).map((item) => (
-                <li key={`resume-${item.id}`} style={{ marginBottom: 6 }}>
-                  {item.resume_name} ({item.job_role || "N/A"})
-                </li>
-              ))}
-            </ul>
+
+          <div className="card p-5">
+            <h3 className="text-[14px] font-semibold text-theme-text mb-3">
+              Resumes ({analyses.length})
+            </h3>
+            {analyses.length === 0 ? (
+              <p className="text-[13px] text-theme-textSecondary">No matching resumes.</p>
+            ) : (
+              <ul className="divide-y divide-theme-border">
+                {analyses.slice(0, 8).map((item) => (
+                  <li key={`r-${item.id}`} className="py-2.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <FileText size={14} className="text-theme-accent shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-[13px] font-medium text-theme-text truncate">{item.resume_name}</p>
+                        <p className="text-[11px] text-theme-textSecondary truncate">{item.job_role || "General"}</p>
+                      </div>
+                    </div>
+                    <span className="badge tabular-nums shrink-0">{item.ats_score ?? 0}%</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
-          <div className="card" style={{ padding: 16 }}>
-            <h3 style={{ marginTop: 0 }}>Skills</h3>
-            <ul style={{ margin: 0, paddingLeft: 18 }}>
-              {groupedSkills.map((item) => (
-                <li key={`skill-${item.name}`} style={{ marginBottom: 6 }}>
-                  {item.name} ({item.total})
-                </li>
-              ))}
-            </ul>
+
+          <div className="card p-5">
+            <h3 className="text-[14px] font-semibold text-theme-text mb-3">
+              Skills ({groupedSkills.length})
+            </h3>
+            {groupedSkills.length === 0 ? (
+              <p className="text-[13px] text-theme-textSecondary">No matching skills.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {groupedSkills.map((item) => (
+                  <span key={`s-${item.name}`} className="badge badge-accent capitalize">
+                    {item.name} ({item.total})
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
