@@ -9,7 +9,7 @@ from typing import List, Optional
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -201,6 +201,19 @@ def _safe_include_router(router, prefix: str, tags: list[str], name: str):
 _safe_include_router(auth.router, prefix="/api/auth", tags=["auth"], name="auth")
 if not DISABLE_OAUTH:
     _safe_include_router(oauth.router, prefix="/auth", tags=["oauth"], name="oauth")
+else:
+    @app.get("/auth/{provider}/login")
+    def oauth_disabled_login(provider: str):
+        target = _frontend_url or "https://hire-sense-app.vercel.app"
+        clean_provider = provider if provider in {"google", "github"} else "oauth"
+        return RedirectResponse(url=f"{target}/login?error={clean_provider}_disabled")
+
+    @app.get("/auth/{provider}/callback")
+    def oauth_disabled_callback(provider: str):
+        target = _frontend_url or "https://hire-sense-app.vercel.app"
+        clean_provider = provider if provider in {"google", "github"} else "oauth"
+        return RedirectResponse(url=f"{target}/login?error={clean_provider}_disabled")
+
 _safe_include_router(password.router, prefix="/api/auth", tags=["password"], name="password")
 _safe_include_router(profile.router, prefix="/api", tags=["profile"], name="profile")
 _safe_include_router(settings.router, prefix="/api/settings", tags=["settings"], name="settings")
@@ -256,6 +269,8 @@ def health_check():
         "database": db_status,
         "groq_configured": bool(os.getenv("GROQ_API_KEY")),
         "oauth_enabled": not DISABLE_OAUTH,
+        "google_oauth_enabled": (not DISABLE_OAUTH) and bool(os.getenv("GOOGLE_CLIENT_ID") and os.getenv("GOOGLE_CLIENT_SECRET")),
+        "github_oauth_enabled": (not DISABLE_OAUTH) and bool(os.getenv("GITHUB_CLIENT_ID") and os.getenv("GITHUB_CLIENT_SECRET")),
     }
 
 

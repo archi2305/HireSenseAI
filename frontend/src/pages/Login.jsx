@@ -7,7 +7,7 @@ import { toast } from "react-hot-toast"
 import AuthLayout from "../components/AuthLayout"
 import InputField from "../components/InputField"
 import SocialButton from "../components/SocialButton"
-import { AUTH_BASE_URL } from "../services/api"
+import { AUTH_BASE_URL, rootApi } from "../services/api"
 
 const GoogleIcon = (props) => (
   <svg viewBox="0 0 24 24" fill="currentColor" {...props}>
@@ -25,13 +25,41 @@ function Login() {
   const { login, user } = useAuth()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const oauthEnabled = (import.meta.env.VITE_ENABLE_OAUTH || "true").toLowerCase() !== "false"
+  const envOauthEnabled = (import.meta.env.VITE_ENABLE_OAUTH || "true").toLowerCase() !== "false"
+  const [oauthStatus, setOauthStatus] = useState({
+    checked: false,
+    google: envOauthEnabled,
+    github: envOauthEnabled,
+  })
+  const oauthEnabled = oauthStatus.google || oauthStatus.github
 
   const [formData, setFormData] = useState({ email: "", password: "" })
   const [loading, setLoading] = useState(false)
   const [slowHint, setSlowHint] = useState(false)
   const [formError, setFormError] = useState("")
   const [errors, setErrors] = useState({})
+
+  useEffect(() => {
+    let cancelled = false
+    rootApi
+      .get("/health", { timeout: 15000 })
+      .then((res) => {
+        if (cancelled) return
+        const d = res.data || {}
+        const anyEnabled = Boolean(d.oauth_enabled)
+        setOauthStatus({
+          checked: true,
+          google: envOauthEnabled && (d.google_oauth_enabled ?? anyEnabled),
+          github: envOauthEnabled && (d.github_oauth_enabled ?? anyEnabled),
+        })
+      })
+      .catch(() => {
+        // Ignore transient health check failure (e.g. cold start); backend still redirects cleanly on click.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [envOauthEnabled])
 
   useEffect(() => {
     if (user) navigate("/dashboard", { replace: true })
@@ -47,10 +75,12 @@ function Login() {
       provider_not_supported: "The selected social provider is not supported.",
       oauth_redirect_failed: "Unable to start social sign-in.",
       oauth_failed: "Social sign-in failed. Please try again.",
+      oauth_disabled: "Social sign-in is currently disabled. Please sign in with email and password.",
       missing_email: "No email address was returned by the provider.",
-      google_disabled: "Google sign-in is not configured on the server.",
-      google_not_configured: "Google sign-in is not configured on the server.",
-      github_not_configured: "GitHub sign-in is not configured on the server.",
+      google_disabled: "Google sign-in is currently disabled on the server. Please use email and password.",
+      google_not_configured: "Google sign-in is not configured on the server. Please use email and password.",
+      github_disabled: "GitHub sign-in is currently disabled on the server. Please use email and password.",
+      github_not_configured: "GitHub sign-in is not configured on the server. Please use email and password.",
     }
     if (messages[error]) {
       setFormError(messages[error])
@@ -101,8 +131,10 @@ function Login() {
   }
 
   const handleSocialLogin = (provider) => {
-    if (!oauthEnabled) {
-      const msg = "Social sign-in is currently disabled. Please use email and password."
+    const allowed = provider === "google" ? oauthStatus.google : oauthStatus.github
+    if (!allowed) {
+      const label = provider === "google" ? "Google" : "GitHub"
+      const msg = `${label} sign-in is currently disabled on the server. Please use email and password.`
       setFormError(msg)
       toast(msg)
       return
@@ -121,14 +153,14 @@ function Login() {
           text="Continue with Google"
           provider="Google"
           onClick={() => handleSocialLogin("google")}
-          disabled={loading || !oauthEnabled}
+          disabled={loading || !oauthStatus.google}
         />
         <SocialButton
           icon={GithubIcon}
           text="Continue with GitHub"
           provider="GitHub"
           onClick={() => handleSocialLogin("github")}
-          disabled={loading || !oauthEnabled}
+          disabled={loading || !oauthStatus.github}
         />
         {!oauthEnabled && (
           <p className="text-center text-[12px] text-theme-textSecondary">

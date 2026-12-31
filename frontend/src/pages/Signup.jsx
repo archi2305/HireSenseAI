@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useAuth } from "../context/AuthContext"
 import { Link, useNavigate } from "react-router-dom"
 import { Loader2, Mail, Lock, User, AlertCircle } from "lucide-react"
@@ -7,7 +7,7 @@ import { toast } from "react-hot-toast"
 import AuthLayout from "../components/AuthLayout"
 import InputField from "../components/InputField"
 import SocialButton from "../components/SocialButton"
-import { AUTH_BASE_URL } from "../services/api"
+import { AUTH_BASE_URL, rootApi } from "../services/api"
 
 const GithubIcon = (props) => (
   <svg viewBox="0 0 24 24" fill="currentColor" {...props}>
@@ -18,7 +18,24 @@ const GithubIcon = (props) => (
 function Signup() {
   const { signup } = useAuth()
   const navigate = useNavigate()
-  const oauthEnabled = (import.meta.env.VITE_ENABLE_OAUTH || "true").toLowerCase() !== "false"
+  const envOauthEnabled = (import.meta.env.VITE_ENABLE_OAUTH || "true").toLowerCase() !== "false"
+  const [githubEnabled, setGithubEnabled] = useState(envOauthEnabled)
+  const oauthEnabled = githubEnabled
+
+  useEffect(() => {
+    let cancelled = false
+    rootApi
+      .get("/health", { timeout: 15000 })
+      .then((res) => {
+        if (cancelled) return
+        const d = res.data || {}
+        setGithubEnabled(envOauthEnabled && Boolean(d.github_oauth_enabled ?? d.oauth_enabled))
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [envOauthEnabled])
 
   const [formData, setFormData] = useState({
     fullname: "",

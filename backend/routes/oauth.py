@@ -18,7 +18,7 @@ logger = logging.getLogger("hiresense-oauth")
 
 _BACKEND_DIR = os.path.dirname(os.path.dirname(__file__))
 _DOTENV_PATH = os.path.join(_BACKEND_DIR, ".env")
-load_dotenv(_DOTENV_PATH, override=True)
+load_dotenv(_DOTENV_PATH, override=False)
 
 router = APIRouter()
 
